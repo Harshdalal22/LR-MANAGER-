@@ -8,6 +8,7 @@ import Dashboard from './components/Dashboard';
 import LRList from './components/LRList';
 import LRForm from './components/LRForm';
 import AdBanner from './components/AdBanner';
+import GadiDostPromoModal from './components/GadiDostPromoModal';
 import { RunningTruckLoader } from './components/BookTruckAnimation';
 
 // Helper to auto-recover when a new deployment creates new chunk hashes
@@ -182,6 +183,7 @@ const App: React.FC = () => {
     const [isAdminPanelOpen, setIsAdminPanelOpen] = useState(false);
     const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
     const [superAdminViewMode, setSuperAdminViewMode] = useState<'admin_panel' | 'user_app'>('admin_panel');
+    const [showGadiDostPromo, setShowGadiDostPromo] = useState(false);
 
     const isSuperAdmin = session?.user?.email === 'admin@ssk.com';
 
@@ -431,6 +433,8 @@ const App: React.FC = () => {
                         sessionStorage.removeItem('currentRole');
                         sessionStorage.removeItem('adminId');
                         sessionStorage.removeItem('roleSelected');
+                        sessionStorage.removeItem('gadidost_login_promo_shown');
+                        setShowGadiDostPromo(false);
                         setCurrentRole('Admin');
                         setLorryReceipts([]);
                         setSavedParties([]);
@@ -579,6 +583,27 @@ const App: React.FC = () => {
             }
         }
     }, [session, companyDetails.rbacEnabled]);
+
+    // Show Gadi Dost partner promo modal once per login session after authentication
+    useEffect(() => {
+        if (
+            session &&
+            !isLoading &&
+            !isPasswordResetting &&
+            !showRoleSelection &&
+            session.user?.email !== 'gps@ssk.com' &&
+            !(isSuperAdmin && superAdminViewMode === 'admin_panel')
+        ) {
+            try {
+                if (sessionStorage.getItem('gadidost_login_promo_shown') !== 'true') {
+                    sessionStorage.setItem('gadidost_login_promo_shown', 'true');
+                    setShowGadiDostPromo(true);
+                }
+            } catch (e) {
+                console.warn('Unable to read/write gadidost_login_promo_shown:', e);
+            }
+        }
+    }, [session, isLoading, isPasswordResetting, showRoleSelection, isSuperAdmin, superAdminViewMode]);
 
     // Listen for Manager Access Requests
     useEffect(() => {
@@ -1328,6 +1353,10 @@ const App: React.FC = () => {
                         />
                     )}
                 </Suspense>
+                <GadiDostPromoModal
+                    isOpen={showGadiDostPromo}
+                    onClose={() => setShowGadiDostPromo(false)}
+                />
             </div>
         );
     }
@@ -1488,6 +1517,10 @@ const App: React.FC = () => {
                     />
                 </Suspense>
             )}
+            <GadiDostPromoModal
+                isOpen={showGadiDostPromo}
+                onClose={() => setShowGadiDostPromo(false)}
+            />
         </div>
     );
 };

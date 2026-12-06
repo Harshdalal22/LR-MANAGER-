@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect } from 'react';
+import React, { useState, useMemo } from 'react';
 import { LorryReceipt, View } from '../types';
 import { formatLRWhatsAppText, openWhatsAppDirect } from '../utils/whatsapp';
 
@@ -47,48 +47,92 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
         setTimeout(() => setToastMessage(null), 3000);
     };
 
-    // --- Calculated Metrics ---
+    // --- Calculated Metrics (100% Live Data, 0 when empty) ---
     const totalLRs = lorryReceipts.length;
-    const inTransitCount = useMemo(() => 
-        lorryReceipts.filter(lr => lr.status === 'In Transit' || lr.status === 'Generated' || lr.status === 'Out for Delivery').length,
+    const activeLRs = useMemo(() => lorryReceipts.filter(lr => lr.status !== 'Cancelled'), [lorryReceipts]);
+    const inTransitCount = useMemo(() =>
+        lorryReceipts.filter(lr => lr.status === 'In Transit' || lr.status === 'Booked' || lr.status === 'Out for Delivery').length,
         [lorryReceipts]
     );
-    const deliveredCount = useMemo(() => 
+    const deliveredCount = useMemo(() =>
         lorryReceipts.filter(lr => lr.status === 'Delivered').length,
         [lorryReceipts]
     );
-    const pendingPODCount = useMemo(() => 
+    const pendingPODCount = useMemo(() =>
         lorryReceipts.filter(lr => lr.status === 'Delivered' && !lr.pod_path).length,
         [lorryReceipts]
     );
 
-    const totalParties = (savedParties && savedParties.length > 0) ? savedParties.length : 189;
-    const totalTrucks = (savedTrucks && savedTrucks.length > 0) ? savedTrucks.length : 335;
-    const verifiedTrucks = (savedTrucks && savedTrucks.length > 0) 
-        ? savedTrucks.filter(t => t.fitnessExpiry || t.insuranceExpiry).length 
-        : Math.max(1, totalTrucks - 25);
-
-    // Total Freight Amount
-    const totalFreight = useMemo(() => 
-        lorryReceipts.reduce((sum, lr) => sum + (Number(lr.freight) || 0), 0),
+    const uniquePartiesFromLRs = useMemo(() => 
+        new Set(lorryReceipts.map(lr => lr.consignor?.name?.trim()).filter(Boolean)).size,
         [lorryReceipts]
+    );
+    const totalParties = (savedParties && savedParties.length > 0) ? savedParties.length : uniquePartiesFromLRs;
+    const totalTrucks = savedTrucks ? savedTrucks.length : 0;
+    const verifiedTrucks = savedTrucks
+        ? savedTrucks.filter(t => t.fitnessExpiry || t.insuranceExpiry).length
+        : 0;
+    const inWorkshopTrucks = savedTrucks
+        ? savedTrucks.filter(t => t.status === 'In Garage' || t.status === 'Maintenance').length
+        : 0;
+
+    // Real compliance expiry counts within next 30 days (including expired)
+    const { expiringFitnessCount, dueInsuranceCount } = useMemo(() => {
+        if (!savedTrucks || savedTrucks.length === 0) {
+            return { expiringFitnessCount: 0, dueInsuranceCount: 0 };
+        }
+        const cutoffMs = Date.now() + 30 * 24 * 60 * 60 * 1000;
+        let fit = 0;
+        let ins = 0;
+        savedTrucks.forEach(t => {
+            if (t.fitnessExpiry) {
+                const ms = new Date(t.fitnessExpiry).getTime();
+                if (!isNaN(ms) && ms <= cutoffMs) fit++;
+            }
+            if (t.insuranceExpiry) {
+                const ms = new Date(t.insuranceExpiry).getTime();
+                if (!isNaN(ms) && ms <= cutoffMs) ins++;
+            }
+        });
+        return { expiringFitnessCount: fit, dueInsuranceCount: ins };
+    }, [savedTrucks]);
+
+    // Helper to compute exact LR value (freight + charges)
+    const getLRValue = (lr: LorryReceipt) => {
+        const c = (lr.charges || {}) as any;
+        const chargesTotal =
+            (Number(c.hamail) || 0) +
+            (Number(c.ddCharge) || 0) +
+            (Number(c.stCharge) || 0) +
+            (Number(c.tollTax) || 0) +
+            (Number(c.surCharge) || 0) +
+            (Number(c.collectionCharge) || 0) +
+            (Number(c.riskCharge) || 0) +
+            (Number(c.otherCharge) || 0);
+        return (Number(lr.freight) || 0) + chargesTotal;
+    };
+
+    // Total Freight / LR Value (real-time from active LRs)
+    const totalFreight = useMemo(() =>
+        activeLRs.reduce((sum, lr) => sum + getLRValue(lr), 0),
+        [activeLRs]
     );
 
     // Unbilled & Invoiced LR sets for Billing
-    const unbilledLRs = useMemo(() => 
+    const unbilledLRs = useMemo(() =>
         lorryReceipts.filter(lr => !lr.isInvoiceGenerated && lr.status !== 'Cancelled'),
         [lorryReceipts]
     );
-    const invoicedLRs = useMemo(() => 
+    const invoicedLRs = useMemo(() =>
         lorryReceipts.filter(lr => lr.isInvoiceGenerated),
         [lorryReceipts]
     );
-    const unbilledFreight = useMemo(() => 
-        unbilledLRs.reduce((sum, lr) => sum + (Number(lr.freight) || 0), 0),
+    const unbilledFreight = useMemo(() =>
+        unbilledLRs.reduce((sum, lr) => sum + getLRValue(lr), 0),
         [unbilledLRs]
     );
-    const invoicedFreight = useMemo(() => 
-        invoicedLRs.reduce((sum, lr) => sum + (Number(lr.freight) || 0), 0),
+    const invoicedFreight = useMemo(() =>
+        invoicedLRs.reduce((sum, lr) => sum + getLRValue(lr), 0),
         [invoicedLRs]
     );
 
@@ -101,26 +145,123 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
         });
     }, []);
 
-    // Shipments Today
-    const todayShipments = useMemo(() => {
-        const todayStr = new Date().toISOString().split('T')[0];
-        const count = lorryReceipts.filter(lr => lr.date === todayStr).length;
-        return count > 0 ? count : (totalLRs > 0 ? Math.min(6, totalLRs) : 6);
-    }, [lorryReceipts, totalLRs]);
+    // Local today & yesterday ISO strings
+    const { todayStr, yesterdayStr } = useMemo(() => {
+        const now = new Date();
+        const t = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+        const yDate = new Date(now);
+        yDate.setDate(now.getDate() - 1);
+        const y = `${yDate.getFullYear()}-${String(yDate.getMonth() + 1).padStart(2, '0')}-${String(yDate.getDate()).padStart(2, '0')}`;
+        return { todayStr: t, yesterdayStr: y };
+    }, []);
 
-    // Greeting
+    // Shipments Today & Yesterday delta (100% live)
+    const todayShipments = useMemo(() => 
+        lorryReceipts.filter(lr => lr.date && lr.date.startsWith(todayStr) && lr.status !== 'Cancelled').length,
+        [lorryReceipts, todayStr]
+    );
+    const yesterdayShipments = useMemo(() => 
+        lorryReceipts.filter(lr => lr.date && lr.date.startsWith(yesterdayStr) && lr.status !== 'Cancelled').length,
+        [lorryReceipts, yesterdayStr]
+    );
+    const shipmentsDelta = todayShipments - yesterdayShipments;
+
+    // Live Recent Activity items merged from real LRs, Invoices, Parties & Trucks
+    const recentActivities = useMemo(() => {
+        const items: Array<{
+            id: string;
+            icon: string;
+            iconBg: string;
+            title: string;
+            subtitle: string;
+            timeLabel: string;
+            sortTime: number;
+            onClick: () => void;
+        }> = [];
+
+        const formatRelDate = (raw?: string | null) => {
+            if (!raw) return 'Live';
+            const d = raw.split('T')[0];
+            if (d === todayStr) return 'Today';
+            if (d === yesterdayStr) return 'Yesterday';
+            return d;
+        };
+
+        lorryReceipts.slice(0, 4).forEach((lr, idx) => {
+            const val = getLRValue(lr);
+            const ts = lr.status_updated_at || lr.date || '';
+            items.push({
+                id: `m-lr-${lr.lrNo}-${idx}`,
+                icon: '📄',
+                iconBg: 'bg-blue-100 text-blue-600',
+                title: `LR #${lr.lrNo} (${lr.status})`,
+                subtitle: `${lr.consignor?.name || 'Consignor'} (${lr.fromPlace || 'Origin'} → ${lr.toPlace || 'Dest'}) • ₹${val.toLocaleString('en-IN')}`,
+                timeLabel: formatRelDate(ts),
+                sortTime: ts ? (new Date(ts).getTime() || (1000 - idx)) : (1000 - idx),
+                onClick: () => onEditLR(lr.lrNo),
+            });
+        });
+
+        const latestInv = invoicedLRs[0];
+        if (latestInv) {
+            const ts = latestInv.freightBillDate || latestInv.date || '';
+            items.push({
+                id: `m-inv-${latestInv.lrNo}`,
+                icon: '🧾',
+                iconBg: 'bg-purple-100 text-purple-600',
+                title: `Invoice ${latestInv.freightBillNo || latestInv.invoiceNo || `#${latestInv.lrNo}`}`,
+                subtitle: `Billed for LR #${latestInv.lrNo} • ₹${getLRValue(latestInv).toLocaleString('en-IN')}`,
+                timeLabel: formatRelDate(ts),
+                sortTime: ts ? (new Date(ts).getTime() || 500) : 500,
+                onClick: () => setCurrentView('invoices'),
+            });
+        }
+
+        if (savedParties && savedParties.length > 0) {
+            const p = savedParties[0];
+            items.push({
+                id: `m-party-${p.id || p.name}`,
+                icon: '👤',
+                iconBg: 'bg-emerald-100 text-emerald-600',
+                title: 'Party Added',
+                subtitle: `${p.name}${p.gst ? ` (GST: ${p.gst})` : p.city ? ` (${p.city})` : ''}`,
+                timeLabel: 'Saved',
+                sortTime: 200,
+                onClick: () => setCurrentView('parties'),
+            });
+        }
+
+        if (savedTrucks && savedTrucks.length > 0) {
+            const tr = savedTrucks[0];
+            items.push({
+                id: `m-truck-${tr.id || tr.truckNo}`,
+                icon: '🚚',
+                iconBg: 'bg-amber-100 text-amber-600',
+                title: 'Truck in Fleet',
+                subtitle: `${tr.truckNo}${tr.truckType ? ` • ${tr.truckType}` : ''}`,
+                timeLabel: tr.status || 'Active',
+                sortTime: 100,
+                onClick: () => setCurrentView('garage'),
+            });
+        }
+
+        return items.sort((a, b) => b.sortTime - a.sortTime).slice(0, 4);
+    }, [lorryReceipts, invoicedLRs, savedParties, savedTrucks, todayStr, yesterdayStr, onEditLR, setCurrentView]);
+
+    // Greeting (Fresh & Company-based, no hardcoded demo name)
     const greeting = useMemo(() => {
         const hour = new Date().getHours();
         const prefix = hour < 12 ? 'Good Morning' : hour < 17 ? 'Good Afternoon' : 'Good Evening';
-        const name = companyDetails?.name || 'Speed Cargo';
+        const name = companyDetails?.name?.trim() || 'Partner';
         return `${prefix}, ${name}`;
     }, [companyDetails]);
 
     // Company Initials
     const companyInitial = useMemo(() => {
-        if (companyDetails?.name) {
+        if (companyDetails?.name?.trim()) {
             return companyDetails.name
-                .split(' ')
+                .trim()
+                .split(/\s+/)
                 .map((w: string) => w[0])
                 .join('')
                 .slice(0, 2)
@@ -148,18 +289,18 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
         });
     }, [lorryReceipts, lrFilter, searchQuery]);
 
-    // Format currency in Indian standard
+    // Format currency in Indian standard (0 shows ₹ 0)
     const formatINR = (val: number) => {
-        return '₹ ' + (val > 0 ? val.toLocaleString('en-IN') : '1,67,78,804');
+        return '₹ ' + (Number(val) || 0).toLocaleString('en-IN');
     };
 
     return (
-        <div className={`w-full min-h-screen bg-slate-100 text-slate-800 antialiased font-sans selection:bg-blue-500 selection:text-white pb-[calc(env(safe-area-inset-bottom,0px)+6rem)] ${isFrameMode ? 'max-w-[430px] mx-auto my-5 rounded-[40px] shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35),0_0_0_12px_#1e293b] h-[90vh] overflow-y-auto' : 'w-full max-w-full sm:max-w-xl mx-auto shadow-2xl relative flex flex-col'}`}>
+        <div className={`w-full min-h-screen bg-slate-100 text-slate-800 antialiased font-sans selection:bg-blue-500 selection:text-white pb-24 ${isFrameMode ? 'max-w-[430px] mx-auto my-5 rounded-[40px] shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35),0_0_0_12px_#1e293b] h-[90vh] overflow-y-auto' : 'max-w-md mx-auto shadow-2xl relative flex flex-col'}`}>
 
             {/* ========================================================================= */}
             {/* HEADER (Sticky top dark header with Avatar, Search, Notifications, Settings) */}
             {/* ========================================================================= */}
-            <header className="sticky top-0 z-40 bg-slate-900 text-white px-4 sm:px-6 pt-[calc(env(safe-area-inset-top,0px)+0.75rem)] pb-4 rounded-b-2xl sm:rounded-b-3xl shadow-lg border-b border-slate-800/80">
+            <header className="sticky top-0 z-40 bg-slate-900 text-white px-5 pt-4 pb-4 rounded-b-2xl shadow-lg">
                 <div className="flex items-center justify-between">
                     <div className="flex items-center space-x-3">
                         {/* Avatar */}
@@ -183,10 +324,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
 
                     <div className="flex items-center space-x-2">
                         {/* Frame View Toggle (Desktop helper) */}
-                        <button 
+                        <button
                             type="button"
-                            onClick={() => setIsFrameMode(!isFrameMode)} 
-                            className="hidden md:flex p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition" 
+                            onClick={() => setIsFrameMode(!isFrameMode)}
+                            className="hidden md:flex p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition"
                             title="Toggle Phone Frame"
                         >
                             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -195,21 +336,23 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                         </button>
 
                         {/* Notifications */}
-                        <button 
+                        <button
                             type="button"
-                            onClick={() => showToast(`You have ${pendingPODCount > 0 ? pendingPODCount : 3} pending POD uploads to review.`)} 
+                            onClick={() => showToast(pendingPODCount > 0 ? `You have ${pendingPODCount} pending POD upload${pendingPODCount > 1 ? 's' : ''} to review.` : 'All caught up! No pending PODs.')} 
                             className="relative p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition"
                         >
                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                             </svg>
-                            <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-slate-900" />
+                            {pendingPODCount > 0 && (
+                                <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-slate-900" />
+                            )}
                         </button>
 
                         {/* Settings Button */}
-                        <button 
+                        <button
                             type="button"
-                            onClick={() => setActiveTab('profile')} 
+                            onClick={() => setActiveTab('profile')}
                             className="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition"
                         >
                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -222,8 +365,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
 
                 {/* Search Bar */}
                 <div className="mt-4 relative">
-                    <input 
-                        type="text" 
+                    <input
+                        type="text"
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         onKeyDown={(e) => {
@@ -231,7 +374,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 setActiveTab('lrs');
                             }
                         }}
-                        placeholder="Search LR, Vehicle, Party or Driver..." 
+                        placeholder="Search LR, Vehicle, Party or Driver..."
                         className="w-full bg-slate-800/90 text-sm text-white placeholder-slate-400 rounded-xl py-2.5 pl-10 pr-4 outline-none focus:ring-2 focus:ring-blue-500 transition border border-slate-700/60 shadow-inner"
                     />
                     <svg className="w-4 h-4 absolute left-3.5 top-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -248,7 +391,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                 {/* -------------------- TAB 1: MAIN DASHBOARD -------------------- */}
                 {activeTab === 'dashboard' && (
                     <div className="space-y-5 animate-fadeIn">
-                        
+
                         {/* 1. Promotional Hero Banner Card */}
                         <div className="relative overflow-hidden rounded-2xl bg-gradient-to-r from-slate-900 via-indigo-950 to-slate-900 p-5 text-white shadow-xl border border-indigo-900/40">
                             <div className="absolute -right-6 -bottom-6 w-32 h-32 bg-blue-500/20 rounded-full blur-2xl pointer-events-none" />
@@ -262,19 +405,19 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 <p className="text-xs text-slate-300 mt-1 max-w-[85%]">
                                     Create LRs, Manage Parties, Track Shipments & Get Instant Payments.
                                 </p>
-                                
+
                                 <div className="mt-4 flex items-center space-x-2">
-                                    <button 
+                                    <button
                                         type="button"
-                                        onClick={onAddNew} 
+                                        onClick={onAddNew}
                                         className="bg-blue-600 hover:bg-blue-500 active:scale-95 text-white text-xs font-semibold px-4 py-2.5 rounded-xl transition shadow-lg shadow-blue-600/30 flex items-center space-x-2 cursor-pointer"
                                     >
                                         <span className="font-bold">+</span>
                                         <span>Create New LR</span>
                                     </button>
-                                    <button 
+                                    <button
                                         type="button"
-                                        onClick={onViewList} 
+                                        onClick={onViewList}
                                         className="bg-slate-800/80 hover:bg-slate-700 active:scale-95 text-slate-200 text-xs font-semibold px-3.5 py-2.5 rounded-xl border border-slate-700 transition cursor-pointer"
                                     >
                                         <span>All Trips</span>
@@ -286,7 +429,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                         {/* 2. Metric Grid (4 Cards: Total LRs, Active Trips, Total Trucks, Active Parties) */}
                         <div className="grid grid-cols-2 gap-3">
                             {/* Stat 1: Total LRs */}
-                            <div 
+                            <div
                                 onClick={onViewList}
                                 className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between hover:shadow-md transition cursor-pointer"
                             >
@@ -300,17 +443,17 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 </div>
                                 <div className="mt-3">
                                     <div className="text-2xl font-bold text-slate-800">
-                                        {totalLRs > 0 ? totalLRs : 889}
+                                        {totalLRs}
                                     </div>
                                     <div className="text-[11px] text-emerald-600 font-medium flex items-center gap-1 mt-0.5">
-                                        <span>↑</span>
-                                        <span>+12% this month</span>
+                                        <span>●</span>
+                                        <span>{invoicedLRs.length} Invoiced</span>
                                     </div>
                                 </div>
                             </div>
 
                             {/* Stat 2: Active Trips */}
-                            <div 
+                            <div
                                 onClick={() => { setActiveTab('lrs'); setLrFilter('in_transit'); }}
                                 className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between hover:shadow-md transition cursor-pointer"
                             >
@@ -324,17 +467,17 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 </div>
                                 <div className="mt-3">
                                     <div className="text-2xl font-bold text-slate-800">
-                                        {inTransitCount > 0 ? inTransitCount : 14}
+                                        {inTransitCount}
                                     </div>
                                     <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1 mt-0.5">
                                         <span>⏱</span>
-                                        <span>On delivery route</span>
+                                        <span>{deliveredCount} Delivered</span>
                                     </div>
                                 </div>
                             </div>
 
                             {/* Stat 3: Total Trucks */}
-                            <div 
+                            <div
                                 onClick={() => setActiveTab('garage')}
                                 className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between hover:shadow-md transition cursor-pointer"
                             >
@@ -358,7 +501,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </div>
 
                             {/* Stat 4: Active Parties */}
-                            <div 
+                            <div
                                 onClick={() => setCurrentView('parties')}
                                 className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col justify-between hover:shadow-md transition cursor-pointer"
                             >
@@ -389,8 +532,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </h3>
 
                             {/* Card 1: LR Management */}
-                            <div 
-                                onClick={onViewList} 
+                            <div
+                                onClick={onViewList}
                                 className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-blue-600 to-indigo-700 p-4 text-white shadow-md hover:shadow-xl transition cursor-pointer"
                             >
                                 <div className="flex items-center justify-between">
@@ -417,8 +560,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </div>
 
                             {/* Card 2: Data Management */}
-                            <div 
-                                onClick={() => setCurrentView('data-management')} 
+                            <div
+                                onClick={() => setCurrentView('data-management')}
                                 className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-emerald-600 to-teal-700 p-4 text-white shadow-md hover:shadow-xl transition cursor-pointer"
                             >
                                 <div className="flex items-center justify-between">
@@ -445,8 +588,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </div>
 
                             {/* Card 3: Accounting & Invoicing */}
-                            <div 
-                                onClick={() => setCurrentView('accounting')} 
+                            <div
+                                onClick={() => setCurrentView('accounting')}
                                 className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-indigo-700 via-purple-700 to-slate-900 p-4 text-white shadow-md hover:shadow-xl transition cursor-pointer"
                             >
                                 <div className="flex items-center justify-between">
@@ -471,6 +614,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     </div>
                                 </div>
                                 <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-1.5">
+                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Ledger</span>
+                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Freight Bill</span>
+                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">GST Summary</span>
                                     <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); setCurrentView('invoices'); }}
@@ -505,8 +651,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </div>
 
                             {/* Card 4: Truck Garage */}
-                            <div 
-                                onClick={() => setActiveTab('garage')} 
+                            <div
+                                onClick={() => setActiveTab('garage')}
                                 className="group relative overflow-hidden rounded-2xl bg-gradient-to-br from-orange-600 to-amber-600 p-4 text-white shadow-md hover:shadow-xl transition cursor-pointer"
                             >
                                 <div className="flex items-center justify-between">
@@ -547,57 +693,57 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 <span className="text-[11px] text-blue-600 font-medium">Swipe for more</span>
                             </div>
                             <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar py-1">
-                                <button 
+                                <button
                                     type="button"
-                                    onClick={() => setCurrentView('invoices')} 
+                                    onClick={() => setCurrentView('invoices')}
                                     className="flex-none bg-gradient-to-r from-indigo-600 to-purple-600 text-white hover:from-indigo-700 hover:to-purple-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer ring-1 ring-indigo-400/30"
                                 >
                                     <span className="font-bold">📄+</span>
                                     <span>Create Invoice</span>
                                 </button>
-                                <button 
+                                <button
                                     type="button"
-                                    onClick={() => setCurrentView('accounting')} 
+                                    onClick={() => setCurrentView('accounting')}
                                     className="flex-none bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
                                     <span>💳</span>
                                     <span>Record Payment</span>
                                 </button>
-                                <button 
+                                <button
                                     type="button"
-                                    onClick={onAddNew} 
+                                    onClick={onAddNew}
                                     className="flex-none bg-blue-600 text-white hover:bg-blue-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
                                     <span className="font-bold">+</span>
                                     <span>Create New LR</span>
                                 </button>
-                                <button 
+                                <button
                                     type="button"
-                                    onClick={() => setCurrentView('parties')} 
+                                    onClick={() => setCurrentView('parties')}
                                     className="flex-none bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
                                     <span>👤+</span>
                                     <span>Add Party</span>
                                 </button>
-                                <button 
+                                <button
                                     type="button"
-                                    onClick={() => onOpenSettings ? onOpenSettings() : setCurrentView('data-management')} 
+                                    onClick={() => onOpenSettings ? onOpenSettings() : setCurrentView('data-management')}
                                     className="flex-none bg-amber-600 text-white hover:bg-amber-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
                                     <span>🏛️</span>
                                     <span>Add Bank</span>
                                 </button>
-                                <button 
+                                <button
                                     type="button"
-                                    onClick={() => setCurrentView('booking-register')} 
+                                    onClick={() => setCurrentView('booking-register')}
                                     className="flex-none bg-purple-600 text-white hover:bg-purple-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
                                     <span>📅</span>
                                     <span>New Booking</span>
                                 </button>
-                                <button 
+                                <button
                                     type="button"
-                                    onClick={() => setCurrentView('reports')} 
+                                    onClick={() => setCurrentView('reports')}
                                     className="flex-none bg-slate-800 text-white hover:bg-slate-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
                                     <span>📊</span>
@@ -621,7 +767,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     <span className="text-[11px] text-slate-500 block">Shipments Today</span>
                                     <div className="flex items-baseline space-x-1 mt-1">
                                         <span className="text-xl font-bold text-slate-800">{todayShipments}</span>
-                                        <span className="text-[10px] text-emerald-600 font-semibold">+2 vs yesterday</span>
+                                        <span className={`text-[10px] font-semibold ${shipmentsDelta >= 0 ? 'text-emerald-600' : 'text-slate-400'}`}>
+                                            {totalLRs === 0 ? 'Live' : `${shipmentsDelta >= 0 ? '+' : ''}${shipmentsDelta} vs yesterday`}
+                                        </span>
                                     </div>
                                 </div>
 
@@ -629,10 +777,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     <span className="text-[11px] text-slate-500 block">Expected Deliveries</span>
                                     <div className="flex items-baseline space-x-1 mt-1">
                                         <span className="text-xl font-bold text-slate-800">
-                                            {inTransitCount > 0 ? inTransitCount : 4}
+                                            {inTransitCount}
                                         </span>
                                         <span className="text-[10px] text-amber-600 font-semibold">
-                                            {pendingPODCount > 0 ? `${pendingPODCount} pending POD` : '2 pending POD'}
+                                            {pendingPODCount} pending POD
                                         </span>
                                     </div>
                                 </div>
@@ -642,14 +790,14 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             <div className="bg-gradient-to-r from-emerald-50 to-teal-50 p-3.5 rounded-xl border border-emerald-100 flex items-center justify-between">
                                 <div>
                                     <span className="text-[11px] font-semibold text-emerald-800 uppercase tracking-wider block">
-                                        Total Freight Amount
+                                        Total LR Value (Freight)
                                     </span>
                                     <span className="text-lg font-black text-emerald-700">
                                         {formatINR(totalFreight)}
                                     </span>
                                 </div>
                                 <span className="text-xs font-semibold px-2.5 py-1 bg-emerald-600 text-white rounded-lg shadow-sm">
-                                    Verified
+                                    {totalLRs} LRs
                                 </span>
                             </div>
                         </div>
@@ -661,9 +809,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     <span className="text-blue-600 text-xs">⏱</span>
                                     <span>Recent Activity</span>
                                 </h3>
-                                <button 
-                                    type="button" 
-                                    onClick={onViewList} 
+                                <button
+                                    type="button"
+                                    onClick={onViewList}
                                     className="text-xs font-semibold text-blue-600 hover:underline cursor-pointer"
                                 >
                                     View all
@@ -671,58 +819,44 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </div>
 
                             <div className="space-y-3 pt-1">
-                                {lorryReceipts.length > 0 ? (
-                                    lorryReceipts.slice(0, 4).map((lr, idx) => (
+                                {recentActivities.length > 0 ? (
+                                    recentActivities.map((act) => (
                                         <div 
-                                            key={lr.lrNo || idx} 
-                                            onClick={() => onEditLR(lr.lrNo)}
+                                            key={act.id} 
+                                            onClick={act.onClick}
                                             className="flex items-start space-x-3 pb-3 border-b border-slate-100 last:border-b-0 cursor-pointer hover:bg-slate-50 p-1.5 rounded-xl transition"
                                         >
-                                            <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-xs flex-none mt-0.5 font-bold">
-                                                📄
+                                            <div className={`w-8 h-8 rounded-full ${act.iconBg} flex items-center justify-center text-xs flex-none mt-0.5 font-bold`}>
+                                                {act.icon}
                                             </div>
                                             <div className="flex-1 min-w-0">
-                                                <div className="flex items-center justify-between">
+                                                <div className="flex items-center justify-between gap-2">
                                                     <p className="text-xs font-semibold text-slate-800 truncate">
-                                                        LR #{lr.lrNo} Created
+                                                        {act.title}
                                                     </p>
-                                                    <span className="text-[10px] text-slate-400">
-                                                        {lr.date || 'Recent'}
+                                                    <span className="text-[10px] text-slate-400 shrink-0">
+                                                        {act.timeLabel}
                                                     </span>
                                                 </div>
                                                 <p className="text-[11px] text-slate-500 truncate">
-                                                    {lr.consignor?.name || 'Party'} ({lr.fromPlace || 'Origin'} to {lr.toPlace || 'Destination'})
+                                                    {act.subtitle}
                                                 </p>
                                             </div>
                                         </div>
                                     ))
                                 ) : (
-                                    <>
-                                        <div className="flex items-start space-x-3 pb-3 border-b border-slate-100">
-                                            <div className="w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center text-xs flex-none mt-0.5">
-                                                📄
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="flex items-center justify-between">
-                                                    <p className="text-xs font-semibold text-slate-800 truncate">LR #10984 Created</p>
-                                                    <span className="text-[10px] text-slate-400">5 min ago</span>
-                                                </div>
-                                                <p className="text-[11px] text-slate-500">Apex Logistics (Delhi to Mumbai)</p>
-                                            </div>
-                                        </div>
-                                        <div className="flex items-start space-x-3 pb-3 border-b border-slate-100">
-                                            <div className="w-8 h-8 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center text-xs flex-none mt-0.5">
-                                                👤
-                                            </div>
-                                            <div className="flex-1 min-w-0">
-                                                <div className="flex items-center justify-between">
-                                                    <p className="text-xs font-semibold text-slate-800 truncate">Party Added</p>
-                                                    <span className="text-[10px] text-slate-400">1 hour ago</span>
-                                                </div>
-                                                <p className="text-[11px] text-slate-500">Rajesh Road Carriers (GST: 07AAACB1234F1Z0)</p>
-                                            </div>
-                                        </div>
-                                    </>
+                                    <div className="p-4 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2">
+                                        <p className="text-xs font-bold text-slate-700">No recent activity yet</p>
+                                        <p className="text-[11px] text-slate-500">Create your first LR or add a party to see live updates here.</p>
+                                        <button
+                                            type="button"
+                                            onClick={onAddNew}
+                                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 text-white text-xs font-bold cursor-pointer"
+                                        >
+                                            <span>+</span>
+                                            <span>Create First LR</span>
+                                        </button>
+                                    </div>
                                 )}
                             </div>
                         </div>
@@ -738,9 +872,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 <h2 className="text-lg font-bold text-slate-800">LR Register & Bookings</h2>
                                 <p className="text-xs text-slate-500">Track bilties, vehicles & status</p>
                             </div>
-                            <button 
+                            <button
                                 type="button"
-                                onClick={onAddNew} 
+                                onClick={onAddNew}
                                 className="bg-blue-600 text-white text-xs font-semibold px-3 py-2 rounded-xl flex items-center space-x-1.5 shadow-md cursor-pointer"
                             >
                                 <span className="font-bold">+</span>
@@ -750,28 +884,28 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
 
                         {/* Filter Pills */}
                         <div className="flex items-center space-x-2 overflow-x-auto no-scrollbar pb-1">
-                            <button 
+                            <button
                                 type="button"
                                 onClick={() => setLrFilter('all')}
                                 className={`px-3 py-1.5 rounded-xl text-xs font-medium flex-none transition ${lrFilter === 'all' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
                             >
                                 All LRs ({totalLRs})
                             </button>
-                            <button 
+                            <button
                                 type="button"
                                 onClick={() => setLrFilter('in_transit')}
                                 className={`px-3 py-1.5 rounded-xl text-xs font-medium flex-none transition ${lrFilter === 'in_transit' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
                             >
                                 In Transit ({inTransitCount})
                             </button>
-                            <button 
+                            <button
                                 type="button"
                                 onClick={() => setLrFilter('pod_pending')}
                                 className={`px-3 py-1.5 rounded-xl text-xs font-medium flex-none transition ${lrFilter === 'pod_pending' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
                             >
                                 POD Pending ({pendingPODCount})
                             </button>
-                            <button 
+                            <button
                                 type="button"
                                 onClick={() => setLrFilter('delivered')}
                                 className={`px-3 py-1.5 rounded-xl text-xs font-medium flex-none transition ${lrFilter === 'delivered' ? 'bg-blue-600 text-white' : 'bg-white text-slate-600 border border-slate-200'}`}
@@ -787,8 +921,8 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     <div key={lr.lrNo} className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
                                         <div className="flex items-center justify-between pb-2 border-b border-slate-100">
                                             <div>
-                                                <button 
-                                                    type="button" 
+                                                <button
+                                                    type="button"
                                                     onClick={() => onEditLR(lr.lrNo)}
                                                     className="text-xs font-bold text-blue-600 hover:underline"
                                                 >
@@ -796,13 +930,12 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                                 </button>
                                                 <span className="text-[10px] text-slate-400 block">{lr.date}</span>
                                             </div>
-                                            <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${
-                                                lr.status === 'Delivered' 
-                                                    ? 'bg-emerald-100 text-emerald-700' 
-                                                    : lr.status === 'In Transit' 
-                                                        ? 'bg-amber-100 text-amber-700' 
-                                                        : 'bg-blue-100 text-blue-700'
-                                            }`}>
+                                            <span className={`text-[10px] font-bold px-2.5 py-1 rounded-full ${lr.status === 'Delivered'
+                                                ? 'bg-emerald-100 text-emerald-700'
+                                                : lr.status === 'In Transit'
+                                                    ? 'bg-amber-100 text-amber-700'
+                                                    : 'bg-blue-100 text-blue-700'
+                                                }`}>
                                                 {lr.status.toUpperCase()}
                                             </span>
                                         </div>
@@ -831,21 +964,21 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                                 Freight: ₹{Number(lr.freight || 0).toLocaleString('en-IN')}
                                             </span>
                                             <div className="flex items-center space-x-2">
-                                                <button 
+                                                <button
                                                     type="button"
-                                                    onClick={() => onEditLR(lr.lrNo)} 
+                                                    onClick={() => onEditLR(lr.lrNo)}
                                                     className="p-1.5 text-slate-500 hover:text-blue-600 text-xs font-medium"
                                                 >
                                                     Edit
                                                 </button>
-                                                <button 
+                                                <button
                                                     type="button"
                                                     onClick={() => {
                                                         const targetPhone = lr.consignee?.contact || lr.consignor?.contact || lr.driverContact || (lr.charges as any)?.driverContact || '';
                                                         const text = formatLRWhatsAppText(lr, companyDetails);
                                                         openWhatsAppDirect(text, targetPhone);
                                                         showToast(`Opening WhatsApp for LR #${lr.lrNo}...`);
-                                                    }} 
+                                                    }}
                                                     className="p-1.5 text-emerald-600 font-bold text-xs hover:text-emerald-700 active:scale-95 transition-transform"
                                                 >
                                                     WhatsApp
@@ -871,7 +1004,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 <h2 className="text-lg font-bold text-slate-800">Truck Garage</h2>
                                 <p className="text-xs text-slate-500">Manage {totalTrucks} Vehicles & Maintenance</p>
                             </div>
-                            <button 
+                            <button
                                 type="button"
                                 onClick={() => setCurrentView('garage')}
                                 className="bg-orange-600 text-white text-xs font-semibold px-3 py-2 rounded-xl flex items-center space-x-1.5 shadow-md cursor-pointer"
@@ -882,7 +1015,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                         </div>
 
                         {/* 3D Realistic Showcase Truck Card */}
-                        <div 
+                        <div
                             onClick={() => setCurrentView('garage')}
                             className="bg-gradient-to-br from-slate-900 via-slate-800 to-indigo-950 rounded-3xl p-4 text-white shadow-lg relative overflow-hidden cursor-pointer group"
                         >
@@ -895,10 +1028,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 </span>
                             </div>
                             <div className="relative py-2 flex items-center justify-center">
-                                <img 
-                                    src="/garage_truck.png" 
-                                    alt="Garage Truck" 
-                                    className="max-h-32 w-auto object-contain filter drop-shadow-[0_12px_20px_rgba(0,0,0,0.6)] transform group-hover:scale-105 transition-transform duration-300" 
+                                <img
+                                    src="/garage_truck.png"
+                                    alt="Garage Truck"
+                                    className="max-h-32 w-auto object-contain filter drop-shadow-[0_12px_20px_rgba(0,0,0,0.6)] transform group-hover:scale-105 transition-transform duration-300"
                                 />
                             </div>
                             <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-700/60">
@@ -909,12 +1042,12 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
 
                         <div className="grid grid-cols-2 gap-3">
                             <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm">
-                                <span className="text-[11px] text-slate-500">Active Trucks</span>
+                                <span className="text-[11px] text-slate-500">Verified Trucks</span>
                                 <p className="text-xl font-bold text-slate-800 mt-1">{verifiedTrucks} Units</p>
                             </div>
                             <div className="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm">
                                 <span className="text-[11px] text-slate-500">In Workshop</span>
-                                <p className="text-xl font-bold text-orange-600 mt-1">25 Units</p>
+                                <p className="text-xl font-bold text-orange-600 mt-1">{inWorkshopTrucks} Units</p>
                             </div>
                         </div>
 
@@ -923,265 +1056,373 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 Compliance & Alerts
                             </h3>
                             <div className="space-y-2">
-                                <div className="flex items-center justify-between p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
-                                    <div className="flex items-center space-x-2">
-                                        <span className="text-amber-600 font-bold">⚠️</span>
-                                        <span className="font-medium text-amber-900">3 Fitness Certificates Expiring</span>
+                                {expiringFitnessCount > 0 && (
+                                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
+                                        <div className="flex items-center space-x-2">
+                                            <span className="text-amber-600 font-bold">⚠️</span>
+                                            <span className="font-medium text-amber-900">
+                                                {expiringFitnessCount} Fitness Certificate{expiringFitnessCount > 1 ? 's' : ''} Due/Expiring
+                                            </span>
+                                        </div>
+                                        <button 
+                                            type="button" 
+                                            onClick={() => setCurrentView('garage')} 
+                                            className="font-bold text-amber-700 hover:underline"
+                                        >
+                                            Renew
+                                        </button>
                                     </div>
-                                    <button 
-                                        type="button" 
-                                        onClick={() => setCurrentView('garage')} 
-                                        className="font-bold text-amber-700 hover:underline"
-                                    >
-                                        Renew
-                                    </button>
-                                </div>
-                                <div className="flex items-center justify-between p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
-                                    <div className="flex items-center space-x-2">
-                                        <span className="text-rose-600 font-bold">🛡️</span>
-                                        <span className="font-medium text-rose-900">5 Insurance Policies Due</span>
+                                )}
+                                {dueInsuranceCount > 0 && (
+                                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
+                                        <div className="flex items-center space-x-2">
+                                            <span className="text-rose-600 font-bold">🛡️</span>
+                                            <span className="font-medium text-rose-900">
+                                                {dueInsuranceCount} Insurance Polic{dueInsuranceCount > 1 ? 'ies' : 'y'} Due/Expiring
+                                            </span>
+                                        </div>
+                                        <button 
+                                            type="button" 
+                                            onClick={() => setCurrentView('garage')} 
+                                            className="font-bold text-rose-700 hover:underline"
+                                        >
+                                            Renew
+                                        </button>
                                     </div>
-                                    <button 
-                                        type="button" 
-                                        onClick={() => setCurrentView('garage')} 
-                                        className="font-bold text-rose-700 hover:underline"
-                                    >
-                                        Pay Now
-                                    </button>
-                                </div>
+                                )}
+                                {expiringFitnessCount === 0 && dueInsuranceCount === 0 && (
+                                    <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
+                                        <div className="flex items-center space-x-2">
+                                            <span className="text-emerald-600 font-bold">✓</span>
+                                            <span className="font-medium text-emerald-900">
+                                                {totalTrucks === 0 ? 'No trucks added yet — add your first truck' : 'All fleet documents up to date'}
+                                            </span>
+                                        </div>
+                                        <button 
+                                            type="button" 
+                                            onClick={() => setCurrentView('garage')} 
+                                            className="font-bold text-emerald-700 hover:underline"
+                                        >
+                                            Open
+                                        </button>
+                                    </div>
+                                )}
                             </div>
                         </div>
                     </div>
                 )}
 
+                {/* -------------------- TAB 4: ACCOUNTS TAB -------------------- */}
                 {/* -------------------- TAB 4: ACCOUNTS & INVOICING TAB -------------------- */}
                 {activeTab === 'accounts' && (
                     <div className="space-y-4 animate-fadeIn">
-                        {/* Header & Quick Action Buttons */}
-                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                            <div>
-                                <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
-                                    <span>Accounts & Invoicing</span>
-                                    <span className="text-[10px] bg-indigo-100 text-indigo-800 font-extrabold px-2 py-0.5 rounded-full">
-                                        GST Ready
+                        <div className="flex items-center justify-between">
+                            {/* Header & Quick Action Buttons */}
+                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                                <div>
+                                    <h2 className="text-lg font-bold text-slate-800">Accounts & Billing</h2>
+                                    <p className="text-xs text-slate-500">Invoices, Ledgers & Expenses</p>
+                                    <h2 className="text-lg font-bold text-slate-800 flex items-center gap-2">
+                                        <span>Accounts & Invoicing</span>
+                                        <span className="text-[10px] bg-indigo-100 text-indigo-800 font-extrabold px-2 py-0.5 rounded-full">
+                                            GST Ready
+                                        </span>
+                                    </h2>
+                                    <p className="text-xs text-slate-500">
+                                        {invoicedLRs.length} Billed Invoices • {unbilledLRs.length} Unbilled LRs
+                                    </p>
+                                </div>
+                                <button
+                                    type="button"
+                            <div className="flex items-center gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setCurrentView('invoices')}
+                                        className="flex-1 sm:flex-none bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center justify-center space-x-1.5 shadow-md shadow-indigo-600/30 active:scale-95 transition cursor-pointer"
+                                    >
+                                        <span className="text-sm font-black">+</span>
+                                        <span>Create Invoice</span>
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setCurrentView('accounting')}
+                                        className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center justify-center space-x-1.5 shadow-md shadow-emerald-600/20 active:scale-95 transition cursor-pointer"
+                                    >
+                                        <span>💳</span>
+                                        <span>Record Payment</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            {/* Financial Overview Card */}
+                            <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-4 sm:p-5 rounded-3xl shadow-xl relative overflow-hidden space-y-3 border border-indigo-900/60">
+                                <div className="flex justify-between items-center">
+                                    <span className="text-xs text-indigo-300 font-bold uppercase tracking-wider flex items-center gap-1.5">
+                                        <span>📊</span>
+                                        <span>Billing & Revenue Summary</span>
                                     </span>
-                                </h2>
-                                <p className="text-xs text-slate-500">
-                                    {invoicedLRs.length} Billed Invoices • {unbilledLRs.length} Unbilled LRs
+                                    <span className="text-[10px] bg-white/10 px-2 py-0.5 rounded-full text-indigo-200">
+                                        FY 2026-27
+                                    </span>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-3 pt-1">
+                                    <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
+                                        <span className="text-[10px] text-slate-400 block uppercase font-medium">Total Freight Billed</span>
+                                        <span className="text-xl font-black text-white mt-0.5 block">{formatINR(totalFreight)}</span>
+                                        <span className="text-[10px] text-emerald-400 font-semibold mt-1 block">● {totalLRs} LRs in System</span>
+                                    </div>
+                                    <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
+                                        <span className="text-[10px] text-amber-300 block uppercase font-medium">Unbilled LRs Ready</span>
+                                        <span className="text-xl font-black text-amber-400 mt-0.5 block">{formatINR(unbilledFreight)}</span>
+                                        <span className="text-[10px] text-amber-300/80 font-semibold mt-1 block">● {unbilledLRs.length} LRs to Bill</span>
+                                    </div>
+                                </div>
+
+                                {/* Direct Prompt to Generate Invoice if unbilled LRs exist */}
+                                {unbilledLRs.length > 0 && (
+                                    <div className="pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setCurrentView('invoices')}
+                                            className="w-full bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-between shadow-md active:scale-98 transition cursor-pointer"
+                                        >
+                                            <span className="flex items-center gap-1.5">
+                                                <span>⚡</span>
+                                                <span>Bill {unbilledLRs.length} Unbilled LRs into GST Invoices</span>
+                                            </span>
+                                            <span className="font-mono text-[11px] bg-white/20 px-2 py-0.5 rounded-md">
+                                                Open Wizard ➔
+                                            </span>
+                                        </button>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* 4 Core Financial Modules (Grid) */}
+                            <div className="grid grid-cols-2 gap-2.5">
+                                {/* 1. Tax Invoices */}
+                                <div
+                                    onClick={() => setCurrentView('invoices')}
+                                    className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-indigo-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
+                                >
+                                    <div>
+                                        <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
+                                            📄
+                                        </div>
+                                        <h4 className="font-bold text-slate-800 text-xs">Create & View Invoices</h4>
+                                        <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                            Multi-LR GST tax bills, printable invoices
+                                        </p>
+                                    </div>
+                                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-indigo-600 font-bold">
+                                        <span>New Invoice ➔</span>
+                                    </div>
+                                </div>
+
+                                {/* 2. Payments & Receipts */}
+                                <div
+                                    onClick={() => setCurrentView('accounting')}
+                                    className="bg-indigo-600 text-white text-xs font-semibold px-3 py-2 rounded-xl flex items-center space-x-1.5 shadow-md cursor-pointer"
+                                    className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-emerald-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
+                                >
+                                    <span className="font-bold">+</span>
+                                    <span>New Invoice</span>
+                                </button>
+                            </div>
+                            <div>
+                                <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
+                                    💳
+                                </div>
+                                <h4 className="font-bold text-slate-800 text-xs">Record Payments</h4>
+                                <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                    Party payment receipts, advance, NEFT & cash
                                 </p>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <button 
-                                    type="button"
-                                    onClick={() => setCurrentView('invoices')}
-                                    className="flex-1 sm:flex-none bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-700 hover:to-purple-700 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center justify-center space-x-1.5 shadow-md shadow-indigo-600/30 active:scale-95 transition cursor-pointer"
-                                >
-                                    <span className="text-sm font-black">+</span>
-                                    <span>Create Invoice</span>
-                                </button>
-                                <button 
-                                    type="button"
+                            <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-emerald-600 font-bold">
+                                <span>Payments ➔</span>
+                            </div>
+                        </div>
+
+                        <div className="bg-gradient-to-br from-slate-900 to-indigo-950 text-white p-4 rounded-2xl shadow-lg space-y-3">
+                            <span className="text-xs text-indigo-300 font-medium">Financial Summary (FY 2026-27)</span>
+                            <div className="flex justify-between items-end">
+                                {/* 3. Party Ledgers */}
+                                <div
                                     onClick={() => setCurrentView('accounting')}
-                                    className="flex-1 sm:flex-none bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold px-3.5 py-2.5 rounded-xl flex items-center justify-center space-x-1.5 shadow-md shadow-emerald-600/20 active:scale-95 transition cursor-pointer"
+                                    className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-blue-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
                                 >
-                                    <span>💳</span>
-                                    <span>Record Payment</span>
-                                </button>
-                            </div>
-                        </div>
+                                    <div>
+                                        <span className="text-[10px] text-slate-400 block uppercase">Total Billed</span>
+                                        <span className="text-2xl font-black">{formatINR(totalFreight)}</span>
+                                        <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
+                                            📘
+                                        </div>
+                                        <h4 className="font-bold text-slate-800 text-xs">Party Ledgers</h4>
+                                        <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                            Debit/Credit bahi-khata & WhatsApp statement
+                                        </p>
+                                    </div>
+                                    <div className="text-right">
+                                        <span className="text-[10px] text-slate-400 block uppercase">Pending Received</span>
+                                        <span className="text-lg font-bold text-amber-400">₹ 24.50 Lakh</span>
+                                        <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-blue-600 font-bold">
+                                            <span>Open Ledger ➔</span>
+                                        </div>
+                                    </div>
 
-                        {/* Financial Overview Card */}
-                        <div className="bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 text-white p-4 sm:p-5 rounded-3xl shadow-xl relative overflow-hidden space-y-3 border border-indigo-900/60">
-                            <div className="flex justify-between items-center">
-                                <span className="text-xs text-indigo-300 font-bold uppercase tracking-wider flex items-center gap-1.5">
-                                    <span>📊</span>
-                                    <span>Billing & Revenue Summary</span>
-                                </span>
-                                <span className="text-[10px] bg-white/10 px-2 py-0.5 rounded-full text-indigo-200">
-                                    FY 2026-27
-                                </span>
-                            </div>
-
-                            <div className="grid grid-cols-2 gap-3 pt-1">
-                                <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
-                                    <span className="text-[10px] text-slate-400 block uppercase font-medium">Total Freight Billed</span>
-                                    <span className="text-xl font-black text-white mt-0.5 block">{formatINR(totalFreight)}</span>
-                                    <span className="text-[10px] text-emerald-400 font-semibold mt-1 block">● {totalLRs} LRs in System</span>
-                                </div>
-                                <div className="bg-white/5 p-3 rounded-2xl border border-white/10">
-                                    <span className="text-[10px] text-amber-300 block uppercase font-medium">Unbilled LRs Ready</span>
-                                    <span className="text-xl font-black text-amber-400 mt-0.5 block">{formatINR(unbilledFreight)}</span>
-                                    <span className="text-[10px] text-amber-300/80 font-semibold mt-1 block">● {unbilledLRs.length} LRs to Bill</span>
-                                </div>
-                            </div>
-
-                            {/* Direct Prompt to Generate Invoice if unbilled LRs exist */}
-                            {unbilledLRs.length > 0 && (
-                                <div className="pt-1">
-                                    <button
-                                        type="button"
-                                        onClick={() => setCurrentView('invoices')}
-                                        className="w-full bg-gradient-to-r from-indigo-500 to-purple-600 hover:from-indigo-600 hover:to-purple-700 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-between shadow-md active:scale-98 transition cursor-pointer"
+                                    {/* 4. Expense Vouchers */}
+                                    <div
+                                        onClick={() => setCurrentView('accounting')}
+                                        className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-amber-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
                                     >
-                                        <span className="flex items-center gap-1.5">
-                                            <span>⚡</span>
-                                            <span>Bill {unbilledLRs.length} Unbilled LRs into GST Invoices</span>
-                                        </span>
-                                        <span className="font-mono text-[11px] bg-white/20 px-2 py-0.5 rounded-md">
-                                            Open Wizard ➔
-                                        </span>
-                                    </button>
-                                </div>
-                            )}
-                        </div>
-
-                        {/* 4 Core Financial Modules (Grid) */}
-                        <div className="grid grid-cols-2 gap-2.5">
-                            {/* 1. Tax Invoices */}
-                            <div
-                                onClick={() => setCurrentView('invoices')}
-                                className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-indigo-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
-                            >
-                                <div>
-                                    <div className="w-9 h-9 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
-                                        📄
-                                    </div>
-                                    <h4 className="font-bold text-slate-800 text-xs">Create & View Invoices</h4>
-                                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                                        Multi-LR GST tax bills, printable invoices
-                                    </p>
-                                </div>
-                                <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-indigo-600 font-bold">
-                                    <span>New Invoice ➔</span>
-                                </div>
-                            </div>
-
-                            {/* 2. Payments & Receipts */}
-                            <div
-                                onClick={() => setCurrentView('accounting')}
-                                className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-emerald-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
-                            >
-                                <div>
-                                    <div className="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
-                                        💳
-                                    </div>
-                                    <h4 className="font-bold text-slate-800 text-xs">Record Payments</h4>
-                                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                                        Party payment receipts, advance, NEFT & cash
-                                    </p>
-                                </div>
-                                <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-emerald-600 font-bold">
-                                    <span>Payments ➔</span>
-                                </div>
-                            </div>
-
-                            {/* 3. Party Ledgers */}
-                            <div
-                                onClick={() => setCurrentView('accounting')}
-                                className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-blue-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
-                            >
-                                <div>
-                                    <div className="w-9 h-9 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
-                                        📘
-                                    </div>
-                                    <h4 className="font-bold text-slate-800 text-xs">Party Ledgers</h4>
-                                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                                        Debit/Credit bahi-khata & WhatsApp statement
-                                    </p>
-                                </div>
-                                <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-blue-600 font-bold">
-                                    <span>Open Ledger ➔</span>
-                                </div>
-                            </div>
-
-                            {/* 4. Expense Vouchers */}
-                            <div
-                                onClick={() => setCurrentView('accounting')}
-                                className="p-3.5 bg-white rounded-2xl border border-slate-200/90 shadow-xs hover:border-amber-400 hover:shadow-md transition cursor-pointer group flex flex-col justify-between"
-                            >
-                                <div>
-                                    <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
-                                        ⛽
-                                    </div>
-                                    <h4 className="font-bold text-slate-800 text-xs">Expense Vouchers</h4>
-                                    <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
-                                        Driver kharcha, fuel diesel & toll expenses
-                                    </p>
-                                </div>
-                                <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-amber-600 font-bold">
-                                    <span>Expenses ➔</span>
-                                </div>
-                            </div>
-                        </div>
-
-                        {/* Interactive Sub-tab Selector */}
-                        <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 text-xs font-bold">
-                            <button
-                                type="button"
-                                onClick={() => setAccountSubTab('overview')}
-                                className={`flex-1 py-1.5 rounded-xl transition ${accountSubTab === 'overview' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
-                            >
-                                All Operations
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setAccountSubTab('unbilled')}
-                                className={`flex-1 py-1.5 rounded-xl transition ${accountSubTab === 'unbilled' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
-                            >
-                                Ready to Bill ({unbilledLRs.length})
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setAccountSubTab('invoices')}
-                                className={`flex-1 py-1.5 rounded-xl transition ${accountSubTab === 'invoices' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
-                            >
-                                Invoiced ({invoicedLRs.length})
-                            </button>
-                        </div>
-
-                        {/* Subtab Content: Unbilled LRs list with 1-click Invoice Action */}
-                        {accountSubTab === 'unbilled' && (
-                            <div className="space-y-2">
-                                <div className="flex items-center justify-between px-1">
-                                    <span className="text-xs font-bold text-slate-700">LRs Pending Invoice Generation</span>
-                                    <button
-                                        type="button"
-                                        onClick={() => setCurrentView('invoices')}
-                                        className="text-xs font-bold text-indigo-600 hover:underline"
-                                    >
-                                        Bulk Bill in Wizard ➔
-                                    </button>
-                                </div>
-
-                                {unbilledLRs.length > 0 ? (
-                                    unbilledLRs.slice(0, 5).map(lr => (
-                                        <div key={lr.lrNo} className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between gap-2">
-                                            <div>
-                                                <div className="flex items-center gap-1.5">
-                                                    <span className="font-mono font-bold text-xs text-slate-800">LR #{lr.lrNo}</span>
-                                                    <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded-md font-medium">
-                                                        {lr.date || 'Recent'}
-                                                    </span>
-                                                </div>
-                                                <p className="text-[11px] text-slate-500 truncate max-w-[190px] mt-0.5">
-                                                    {lr.consignor?.name || 'Party'} ➔ {lr.toPlace || 'Destination'}
-                                                </p>
-                                                <span className="text-xs font-black text-indigo-700 block mt-0.5">
-                                                    ₹ {Number(lr.freight || 0).toLocaleString('en-IN')}
-                                                </span>
+                                        <div>
+                                            <div className="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center text-lg mb-2 group-hover:scale-110 transition-transform">
+                                                ⛽
                                             </div>
-                                            <button
-                                                type="button"
-                                                onClick={() => setCurrentView('invoices')}
-                                                className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold px-3 py-1.5 rounded-xl border border-indigo-200 shrink-0 active:scale-95 transition cursor-pointer"
-                                            >
-                                                + Bill Now
-                                            </button>
+                                            <h4 className="font-bold text-slate-800 text-xs">Expense Vouchers</h4>
+                                            <p className="text-[10px] text-slate-500 mt-0.5 leading-tight">
+                                                Driver kharcha, fuel diesel & toll expenses
+                                            </p>
+                                        </div>
+                                        <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-amber-600 font-bold">
+                                            <span>Expenses ➔</span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2">
+                                    {/* Interactive Sub-tab Selector */}
+                                    <div className="flex bg-slate-100 p-1 rounded-2xl border border-slate-200 text-xs font-bold">
+                                        <button
+                                            type="button"
+                                            onClick={() => setCurrentView('accounting')}
+                                            className="p-3 bg-white rounded-xl border border-slate-200 text-left font-bold text-xs hover:border-indigo-400 transition"
+                                            onClick={() => setAccountSubTab('overview')}
+                                            className={`flex-1 py-1.5 rounded-xl transition ${accountSubTab === 'overview' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
+                                        >
+                                            📘 Party Ledgers ➔
+                                            All Operations
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setCurrentView('invoices')}
+                                            className="p-3 bg-white rounded-xl border border-slate-200 text-left font-bold text-xs hover:border-indigo-400 transition"
+                                            onClick={() => setAccountSubTab('unbilled')}
+                                            className={`flex-1 py-1.5 rounded-xl transition ${accountSubTab === 'unbilled' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
+                                        >
+                                            📄 Tax Invoices ➔
+                                            Ready to Bill ({unbilledLRs.length})
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setAccountSubTab('invoices')}
+                                            className={`flex-1 py-1.5 rounded-xl transition ${accountSubTab === 'invoices' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500 hover:text-slate-800'}`}
+                                        >
+                                            Invoiced ({invoicedLRs.length})
+                                        </button>
+                                    </div>
+
+                                    {/* Subtab Content: Unbilled LRs list with 1-click Invoice Action */}
+                                    {accountSubTab === 'unbilled' && (
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between px-1">
+                                                <span className="text-xs font-bold text-slate-700">LRs Pending Invoice Generation</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCurrentView('invoices')}
+                                                    className="text-xs font-bold text-indigo-600 hover:underline"
+                                                >
+                                                    Bulk Bill in Wizard ➔
+                                                </button>
+                                            </div>
+
+                                            {unbilledLRs.length > 0 ? (
+                                                unbilledLRs.slice(0, 5).map(lr => (
+                                                    <div key={lr.lrNo} className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between gap-2">
+                                                        <div>
+                                                            <div className="flex items-center gap-1.5">
+                                                                <span className="font-mono font-bold text-xs text-slate-800">LR #{lr.lrNo}</span>
+                                                                <span className="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded-md font-medium">
+                                                                    {lr.date || 'Recent'}
+                                                                </span>
+                                                            </div>
+                                                            <p className="text-[11px] text-slate-500 truncate max-w-[190px] mt-0.5">
+                                                                {lr.consignor?.name || 'Party'} ➔ {lr.toPlace || 'Destination'}
+                                                            </p>
+                                                            <span className="text-xs font-black text-indigo-700 block mt-0.5">
+                                                                ₹ {Number(lr.freight || 0).toLocaleString('en-IN')}
+                                                            </span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setCurrentView('invoices')}
+                                                            className="bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold px-3 py-1.5 rounded-xl border border-indigo-200 shrink-0 active:scale-95 transition cursor-pointer"
+                                                        >
+                                                            + Bill Now
+                                                        </button>
+                                                    </div>
+                                                ))
+                                            ) : (
+                                                <div className="bg-white p-6 rounded-2xl text-center text-xs text-slate-400">
+                                                    All LRs have been invoiced! 🎉
+                                                </div>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* Subtab Content: Invoiced LRs */}
+                                    {accountSubTab === 'invoices' && (
+                                        <div className="space-y-2">
+                                            <div className="flex items-center justify-between px-1">
+                                                <span className="text-xs font-bold text-slate-700">Generated Invoices</span>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setCurrentView('invoices')}
+                                                    className="text-xs font-bold text-indigo-600 hover:underline"
+                                                >
+                                                    View All in Tax Invoices ➔
+                                                </button>
+                                            </div>
+
+                                            {invoicedLRs.length > 0 ? (
+                                                invoicedLRs.slice(0, 5).map(lr => (
+                                                    <div key={lr.lrNo} className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between gap-2">
+                                                        <div>
+                                                            <div className="flex items-center gap-1.5">
+                                                                <span className="font-mono font-bold text-xs text-slate-800">LR #{lr.lrNo}</span>
+                                                                <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md font-bold">
+                                                                    Bill: {lr.billNo || 'INVOICED'}
+                                                                </span>
+                                                            </div>
+                                                            <p className="text-[11px] text-slate-500 truncate max-w-[190px] mt-0.5">
+                                                                {lr.consignor?.name || 'Party'} • Inv Date: {lr.invoiceDate || lr.date || '-'}
+                                                            </p>
+                                                            <span className="text-xs font-black text-slate-800 block mt-0.5">
+                                                                ₹ {Number(lr.freight || 0).toLocaleString('en-IN')}
+                                                            </span>
+                                                        </div>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => setCurrentView('invoices')}
+                                                            className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-xl shrink-0 active:scale-95 transition cursor-pointer"
+                                                        >
+                                                            View Bill
+                                                        </button>
+                                                    </div>
+                                                ))
+                                            ) : (
+                                                <div className="bg-white p-6 rounded-2xl text-center text-xs text-slate-400">
+                                                    No invoices generated yet. Use the Create Invoice button above to bill your LRs!
+                                                </div>
+                                            )}
                                         </div>
                                     ))
                                 ) : (
                                     <div className="bg-white p-6 rounded-2xl text-center text-xs text-slate-400">
-                                        All LRs have been invoiced! 🎉
+                                        {totalLRs === 0
+                                            ? 'No LRs created yet. Create your first LR to start billing.'
+                                            : 'All LRs have been invoiced! 🎉'}
                                     </div>
                                 )}
                             </div>
@@ -1200,42 +1441,86 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         View All in Tax Invoices ➔
                                     </button>
                                 </div>
+                )}
 
-                                {invoicedLRs.length > 0 ? (
-                                    invoicedLRs.slice(0, 5).map(lr => (
-                                        <div key={lr.lrNo} className="p-3 bg-white rounded-2xl border border-slate-200/80 shadow-xs flex items-center justify-between gap-2">
+                                {/* -------------------- TAB 5: PROFILE VIEW -------------------- */}
+                                {activeTab === 'profile' && (
+                                    <div className="space-y-4 animate-fadeIn">
+                                        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm text-center space-y-3">
+                                            <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-2xl flex items-center justify-center mx-auto shadow-md">
+                                                {companyInitial}
+                                            </div>
                                             <div>
                                                 <div className="flex items-center gap-1.5">
                                                     <span className="font-mono font-bold text-xs text-slate-800">LR #{lr.lrNo}</span>
                                                     <span className="text-[10px] bg-emerald-100 text-emerald-800 px-1.5 py-0.5 rounded-md font-bold">
-                                                        Bill: {lr.billNo || 'INVOICED'}
+                                                        Bill: {lr.freightBillNo || lr.invoiceNo || 'INVOICED'}
                                                     </span>
                                                 </div>
                                                 <p className="text-[11px] text-slate-500 truncate max-w-[190px] mt-0.5">
-                                                    {lr.consignor?.name || 'Party'} • Inv Date: {lr.invoiceDate || lr.date || '-'}
+                                                    {lr.consignor?.name || 'Party'} • Inv Date: {lr.freightBillDate || lr.invoiceDate || lr.date || '-'}
                                                 </p>
                                                 <span className="text-xs font-black text-slate-800 block mt-0.5">
-                                                    ₹ {Number(lr.freight || 0).toLocaleString('en-IN')}
+                                                    ₹ {getLRValue(lr).toLocaleString('en-IN')}
                                                 </span>
                                             </div>
+                                        </div>
+
+                                        <div className="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 text-xs font-medium">
                                             <button
                                                 type="button"
-                                                onClick={() => setCurrentView('invoices')}
-                                                className="bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold px-3 py-1.5 rounded-xl shrink-0 active:scale-95 transition cursor-pointer"
+                                                onClick={() => onOpenSettings ? onOpenSettings() : setCurrentView('data-management')}
+                                                className="w-full p-3.5 text-left flex items-center justify-between text-slate-700 hover:bg-slate-50"
                                             >
-                                                View Bill
+                                                <span className="flex items-center space-x-2">
+                                                    <span>🏢</span>
+                                                    <span>Company Settings</span>
+                                                </span>
+                                                <span>➔</span>
                                             </button>
+
+                                            <button
+                                                type="button"
+                                                onClick={() => onOpenSettings ? onOpenSettings() : setCurrentView('data-management')}
+                                                className="w-full p-3.5 text-left flex items-center justify-between text-slate-700 hover:bg-slate-50"
+                                            >
+                                                <span className="flex items-center space-x-2">
+                                                    <span>🖨️</span>
+                                                    <span>Bilty Header Print Settings</span>
+                                                </span>
+                                                <span>➔</span>
+                                            </button>
+
+                                            {onOpenAdminPanel && (
+                                                <button
+                                                    type="button"
+                                                    onClick={onOpenAdminPanel}
+                                                    className="w-full p-3.5 text-left flex items-center justify-between text-slate-700 hover:bg-slate-50"
+                                                >
+                                                    <span className="flex items-center space-x-2">
+                                                        <span>🛡️</span>
+                                                        <span>Admin Control Center</span>
+                                                    </span>
+                                                    <span>➔</span>
+                                                </button>
+                                            )}
+
+                                            {onSignOut && (
+                                                <button
+                                                    type="button"
+                                                    onClick={onSignOut}
+                                                    className="w-full p-3.5 text-left flex items-center justify-between text-rose-600 hover:bg-rose-50 font-bold"
+                                                >
+                                                    <span className="flex items-center space-x-2">
+                                                        <span>🚪</span>
+                                                        <span>Sign Out</span>
+                                                    </span>
+                                                    <span>➔</span>
+                                                </button>
+                                            )}
                                         </div>
-                                    ))
-                                ) : (
-                                    <div className="bg-white p-6 rounded-2xl text-center text-xs text-slate-400">
-                                        No invoices generated yet. Use the Create Invoice button above to bill your LRs!
                                     </div>
                                 )}
-                            </div>
-                        )}
-                    </div>
-                )}
 
                 {/* -------------------- TAB 5: PROFILE VIEW -------------------- */}
                 {activeTab === 'profile' && (
@@ -1246,241 +1531,189 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </div>
                             <div>
                                 <h3 className="font-bold text-base text-slate-800">
-                                    {companyDetails?.name || 'Speed Cargo Services Pvt Ltd'}
+                                    {companyDetails?.name?.trim() || 'Setup Your Company'}
                                 </h3>
                                 <p className="text-xs text-slate-500">
-                                    GSTIN: {companyDetails?.gstin || '07AAACB1234F1Z0'}
+                                    GSTIN: {companyDetails?.gstn || (companyDetails as any)?.gstin || 'Not Set Yet'}
                                 </p>
                                 <span className="inline-block mt-2 px-3 py-1 bg-blue-50 text-blue-600 text-[11px] font-bold rounded-full">
-                                    PREMIUM PLAN ACTIVE
+                                    {currentRole.toUpperCase()} ACCOUNT
                                 </span>
                             </div>
                         </div>
 
-                        <div className="bg-white rounded-2xl border border-slate-200/80 divide-y divide-slate-100 text-xs font-medium">
-                            <button 
-                                type="button"
-                                onClick={() => onOpenSettings ? onOpenSettings() : setCurrentView('data-management')} 
-                                className="w-full p-3.5 text-left flex items-center justify-between text-slate-700 hover:bg-slate-50"
-                            >
-                                <span className="flex items-center space-x-2">
-                                    <span>🏢</span>
-                                    <span>Company Settings</span>
-                                </span>
-                                <span>➔</span>
-                            </button>
-
-                            <button 
-                                type="button"
-                                onClick={() => onOpenSettings ? onOpenSettings() : setCurrentView('data-management')} 
-                                className="w-full p-3.5 text-left flex items-center justify-between text-slate-700 hover:bg-slate-50"
-                            >
-                                <span className="flex items-center space-x-2">
-                                    <span>🖨️</span>
-                                    <span>Bilty Header Print Settings</span>
-                                </span>
-                                <span>➔</span>
-                            </button>
-
-                            {onOpenAdminPanel && (
-                                <button 
+                            {/* ========================================================================= */}
+                            {/* BOTTOM NAVIGATION BAR (Mobile Native Style) */}
+                            {/* ========================================================================= */}
+                            <nav className="fixed bottom-0 left-0 right-0 max-w-md mx-auto bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-4 py-2 z-40 flex justify-between items-center shadow-lg">
+                                {/* 1. Dashboard */}
+                                <button
                                     type="button"
-                                    onClick={onOpenAdminPanel} 
-                                    className="w-full p-3.5 text-left flex items-center justify-between text-slate-700 hover:bg-slate-50"
+                                    onClick={() => setActiveTab('dashboard')}
+                                    className={`flex flex-col items-center transition ${activeTab === 'dashboard' ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
                                 >
-                                    <span className="flex items-center space-x-2">
-                                        <span>🛡️</span>
-                                        <span>Admin Control Center</span>
-                                    </span>
-                                    <span>➔</span>
+                                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
+                                    </svg>
+                                    <span className="text-[10px]">Dashboard</span>
                                 </button>
+
+                                {/* 2. LRs */}
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('lrs')}
+                                    className={`flex flex-col items-center transition ${activeTab === 'lrs' ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
+                                >
+                                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                    </svg>
+                                    <span className="text-[10px]">LRs</span>
+                                </button>
+
+                                {/* 3. Floating Action Center Button (Create New LR) */}
+                                {/* 3. Floating Action Center Button (Quick Create Modal) */}
+                                <button
+                                    type="button"
+                                    onClick={onAddNew}
+                                    className="w-12 h-12 -mt-6 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white shadow-lg shadow-blue-600/40 flex items-center justify-center text-lg active:scale-95 transition cursor-pointer"
+                                    title="Create New LR"
+                                    onClick={() => setIsQuickCreateOpen(true)}
+                                    className="w-12 h-12 -mt-6 rounded-full bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white shadow-lg shadow-indigo-600/40 flex items-center justify-center text-lg active:scale-95 transition cursor-pointer ring-4 ring-white"
+                                    title="Quick Create (LR, Invoice, Payment, Party)"
+                                >
+                                    <span className="text-2xl font-bold leading-none">+</span>
+                                </button>
+
+                                {/* 4. Garage */}
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('garage')}
+                                    className={`flex flex-col items-center transition ${activeTab === 'garage' ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
+                                >
+                                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
+                                    </svg>
+                                    <span className="text-[10px]">Garage</span>
+                                </button>
+
+                                {/* 5. Accounts */}
+                                {/* 5. Accounts & Invoicing */}
+                                <button
+                                    type="button"
+                                    onClick={() => setActiveTab('accounts')}
+                                    className={`flex flex-col items-center transition ${activeTab === 'accounts' ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
+                                    className={`flex flex-col items-center transition ${activeTab === 'accounts' ? 'text-indigo-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
+                                >
+                                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                    </svg>
+                                    <span className="text-[10px]">Accounts</span>
+                                </button>
+                            </nav>
+
+                            {/* Quick Create Bottom Sheet Modal */}
+                            {isQuickCreateOpen && (
+                                <div
+                                    className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
+                                    onClick={() => setIsQuickCreateOpen(false)}
+                                >
+                                    <div
+                                        className="w-full max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 shadow-2xl space-y-4 animate-slideUp"
+                                        onClick={(e) => e.stopPropagation()}
+                                    >
+                                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+                                            <div className="flex items-center space-x-2">
+                                                <span className="text-xl">⚡</span>
+                                                <div>
+                                                    <h3 className="font-black text-slate-800 text-sm sm:text-base">Quick Create & Actions</h3>
+                                                    <p className="text-[11px] text-slate-400">Choose what you want to create</p>
+                                                </div>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                onClick={() => setIsQuickCreateOpen(false)}
+                                                className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold flex items-center justify-center hover:bg-slate-200 transition cursor-pointer"
+                                            >
+                                                ✕
+                                            </button>
+                                        </div>
+
+                                        <div className="grid grid-cols-2 gap-3">
+                                            {/* 1. Create LR */}
+                                            <button
+                                                type="button"
+                                                onClick={() => { setIsQuickCreateOpen(false); onAddNew(); }}
+                                                className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200/80 text-left hover:bg-blue-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
+                                            >
+                                                <span className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
+                                                    🚚
+                                                </span>
+                                                <div>
+                                                    <span className="font-black text-blue-950 text-xs block">+ New LR / Bilty</span>
+                                                    <span className="text-[10px] text-blue-700 font-medium">Create consignment note</span>
+                                                </div>
+                                            </button>
+
+                                            {/* 2. Create Invoice */}
+                                            <button
+                                                type="button"
+                                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('invoices'); }}
+                                                className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200/80 text-left hover:bg-indigo-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
+                                            >
+                                                <span className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
+                                                    📄
+                                                </span>
+                                                <div>
+                                                    <span className="font-black text-indigo-950 text-xs block">+ Create Invoice</span>
+                                                    <span className="text-[10px] text-indigo-700 font-medium">Generate GST bills from LRs</span>
+                                                </div>
+                                            </button>
+
+                                            {/* 3. Record Payment */}
+                                            <button
+                                                type="button"
+                                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('accounting'); }}
+                                                className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 text-left hover:bg-emerald-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
+                                            >
+                                                <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
+                                                    💳
+                                                </span>
+                                                <div>
+                                                    <span className="font-black text-emerald-950 text-xs block">Record Payment</span>
+                                                    <span className="text-[10px] text-emerald-700 font-medium">Receipts, Cheque & Cash</span>
+                                                </div>
+                                            </button>
+
+                                            {/* 4. Add Party */}
+                                            <button
+                                                type="button"
+                                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('parties'); }}
+                                                className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 text-left hover:bg-amber-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
+                                            >
+                                                <span className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
+                                                    👤+
+                                                </span>
+                                                <div>
+                                                    <span className="font-black text-amber-950 text-xs block">+ Add Party</span>
+                                                    <span className="text-[10px] text-amber-700 font-medium">Consignor or Consignee</span>
+                                                </div>
+                                            </button>
+                                        </div>
+                                    </div>
+                                </div>
                             )}
 
-                            {onSignOut && (
-                                <button 
-                                    type="button"
-                                    onClick={onSignOut} 
-                                    className="w-full p-3.5 text-left flex items-center justify-between text-rose-600 hover:bg-rose-50 font-bold"
-                                >
-                                    <span className="flex items-center space-x-2">
-                                        <span>🚪</span>
-                                        <span>Sign Out</span>
-                                    </span>
-                                    <span>➔</span>
-                                </button>
+                            {/* Notification Toast */}
+                            {toastMessage && (
+                                <div className="fixed top-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-semibold flex items-center space-x-2 z-50 animate-fadeIn">
+                                    <span className="text-emerald-400 font-bold">✓</span>
+                                    <span>{toastMessage}</span>
+                                </div>
                             )}
+
                         </div>
-                    </div>
-                )}
-
-            </main>
-
-            {/* ========================================================================= */}
-            {/* BOTTOM NAVIGATION BAR (Mobile Native Style) */}
-            {/* ========================================================================= */}
-            <nav className="fixed bottom-0 left-0 right-0 w-full max-w-full sm:max-w-xl mx-auto bg-white/95 backdrop-blur-md border-t border-slate-200/80 px-4 sm:px-6 pt-2 pb-[calc(env(safe-area-inset-bottom,0px)+0.6rem)] z-40 flex justify-between items-center shadow-lg">
-                {/* 1. Dashboard */}
-                <button 
-                    type="button"
-                    onClick={() => setActiveTab('dashboard')} 
-                    className={`flex flex-col items-center transition ${activeTab === 'dashboard' ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
-                >
-                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6" />
-                    </svg>
-                    <span className="text-[10px]">Dashboard</span>
-                </button>
-
-                {/* 2. LRs */}
-                <button 
-                    type="button"
-                    onClick={() => setActiveTab('lrs')} 
-                    className={`flex flex-col items-center transition ${activeTab === 'lrs' ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
-                >
-                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                    </svg>
-                    <span className="text-[10px]">LRs</span>
-                </button>
-
-                {/* 3. Floating Action Center Button (Quick Create Modal) */}
-                <button 
-                    type="button"
-                    onClick={() => setIsQuickCreateOpen(true)} 
-                    className="w-12 h-12 -mt-6 rounded-full bg-gradient-to-tr from-blue-600 via-indigo-600 to-purple-600 text-white shadow-lg shadow-indigo-600/40 flex items-center justify-center text-lg active:scale-95 transition cursor-pointer ring-4 ring-white"
-                    title="Quick Create (LR, Invoice, Payment, Party)"
-                >
-                    <span className="text-2xl font-bold leading-none">+</span>
-                </button>
-
-                {/* 4. Garage */}
-                <button 
-                    type="button"
-                    onClick={() => setActiveTab('garage')} 
-                    className={`flex flex-col items-center transition ${activeTab === 'garage' ? 'text-blue-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
-                >
-                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
-                    </svg>
-                    <span className="text-[10px]">Garage</span>
-                </button>
-
-                {/* 5. Accounts & Invoicing */}
-                <button 
-                    type="button"
-                    onClick={() => setActiveTab('accounts')} 
-                    className={`flex flex-col items-center transition ${activeTab === 'accounts' ? 'text-indigo-600 font-bold' : 'text-slate-400 hover:text-slate-600 font-medium'}`}
-                >
-                    <svg className="w-5 h-5 mb-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8c-1.657 0-3 .895-3 2s1.343 2 3 2 3 .895 3 2-1.343 2-3 2m0-8c1.11 0 2.08.402 2.599 1M12 8V7m0 1v8m0 0v1m0-1c-1.11 0-2.08-.402-2.599-1M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
-                    </svg>
-                    <span className="text-[10px]">Accounts</span>
-                </button>
-            </nav>
-
-            {/* Quick Create Bottom Sheet Modal */}
-            {isQuickCreateOpen && (
-                <div 
-                    className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-fadeIn"
-                    onClick={() => setIsQuickCreateOpen(false)}
-                >
-                    <div 
-                        className="w-full max-w-full sm:max-w-md bg-white rounded-t-3xl sm:rounded-3xl p-5 pb-[calc(env(safe-area-inset-bottom,0px)+1.5rem)] shadow-2xl space-y-4 animate-slideUp"
-                        onClick={(e) => e.stopPropagation()}
-                    >
-                        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                            <div className="flex items-center space-x-2">
-                                <span className="text-xl">⚡</span>
-                                <div>
-                                    <h3 className="font-black text-slate-800 text-sm sm:text-base">Quick Create & Actions</h3>
-                                    <p className="text-[11px] text-slate-400">Choose what you want to create</p>
-                                </div>
-                            </div>
-                            <button
-                                type="button"
-                                onClick={() => setIsQuickCreateOpen(false)}
-                                className="w-8 h-8 rounded-full bg-slate-100 text-slate-500 font-bold flex items-center justify-center hover:bg-slate-200 transition cursor-pointer"
-                            >
-                                ✕
-                            </button>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-3">
-                            {/* 1. Create LR */}
-                            <button
-                                type="button"
-                                onClick={() => { setIsQuickCreateOpen(false); onAddNew(); }}
-                                className="p-3.5 rounded-2xl bg-blue-50/80 border border-blue-200/80 text-left hover:bg-blue-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
-                            >
-                                <span className="w-10 h-10 rounded-xl bg-blue-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
-                                    🚚
-                                </span>
-                                <div>
-                                    <span className="font-black text-blue-950 text-xs block">+ New LR / Bilty</span>
-                                    <span className="text-[10px] text-blue-700 font-medium">Create consignment note</span>
-                                </div>
-                            </button>
-
-                            {/* 2. Create Invoice */}
-                            <button
-                                type="button"
-                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('invoices'); }}
-                                className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200/80 text-left hover:bg-indigo-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
-                            >
-                                <span className="w-10 h-10 rounded-xl bg-indigo-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
-                                    📄
-                                </span>
-                                <div>
-                                    <span className="font-black text-indigo-950 text-xs block">+ Create Invoice</span>
-                                    <span className="text-[10px] text-indigo-700 font-medium">Generate GST bills from LRs</span>
-                                </div>
-                            </button>
-
-                            {/* 3. Record Payment */}
-                            <button
-                                type="button"
-                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('accounting'); }}
-                                className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 text-left hover:bg-emerald-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
-                            >
-                                <span className="w-10 h-10 rounded-xl bg-emerald-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
-                                    💳
-                                </span>
-                                <div>
-                                    <span className="font-black text-emerald-950 text-xs block">Record Payment</span>
-                                    <span className="text-[10px] text-emerald-700 font-medium">Receipts, Cheque & Cash</span>
-                                </div>
-                            </button>
-
-                            {/* 4. Add Party */}
-                            <button
-                                type="button"
-                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('parties'); }}
-                                className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 text-left hover:bg-amber-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
-                            >
-                                <span className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
-                                    👤+
-                                </span>
-                                <div>
-                                    <span className="font-black text-amber-950 text-xs block">+ Add Party</span>
-                                    <span className="text-[10px] text-amber-700 font-medium">Consignor or Consignee</span>
-                                </div>
-                            </button>
-                        </div>
-                    </div>
-                </div>
-            )}
-
-            {/* Notification Toast */}
-            {toastMessage && (
-                <div className="fixed top-5 left-1/2 -translate-x-1/2 bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-xs font-semibold flex items-center space-x-2 z-50 animate-fadeIn">
-                    <span className="text-emerald-400 font-bold">✓</span>
-                    <span>{toastMessage}</span>
-                </div>
-            )}
-
-        </div>
-    );
+                        );
 };
 
-export default MobileDashboard;
+                        export default MobileDashboard;
 

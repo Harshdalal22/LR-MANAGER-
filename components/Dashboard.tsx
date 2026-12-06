@@ -802,8 +802,10 @@ const Dashboard: React.FC<DashboardProps> = ({
     // --- Metric Calculations & Language Flag ---
     const isHi = language === 'hi';
     const totalLRs = lorryReceipts.length;
-    const totalFreight = lorryReceipts.reduce((sum, lr) => sum + (Number(lr.freight) || 0), 0);
-    const uniqueConsignors = new Set(lorryReceipts.map(lr => lr.consignor.name.trim()).filter(Boolean)).size;
+    const activeLRs = lorryReceipts.filter(lr => lr.status !== 'Cancelled');
+    const totalFreight = activeLRs.reduce((sum, lr) => sum + getLRFinancials(lr).totalFreight, 0);
+    const totalCollected = activeLRs.reduce((sum, lr) => sum + getLRFinancials(lr).receivedAmount, 0);
+    const uniqueConsignors = new Set(lorryReceipts.map(lr => lr.consignor?.name?.trim()).filter(Boolean)).size;
     const recentLRs = lorryReceipts.slice(0, 6);
     const podsPending = lorryReceipts.filter(lr => lr.status === 'Delivered' && !lr.pod_path).length;
 
@@ -918,12 +920,15 @@ const Dashboard: React.FC<DashboardProps> = ({
 
     // ─── HOME SCREEN (shown when no section is selected) ─────────────────────
     if (activeSection === null) {
-        const totalLRsDisplay = lorryReceipts.length > 0 ? lorryReceipts.length : 617;
-        const inTransitDisplay = statusCounts['In Transit'] || 0;
-        const totalPartiesDisplay = (savedParties && savedParties.length > 0) ? savedParties.length : (uniqueConsignors || 35);
-        const activeTrucksDisplay = (savedTrucks && savedTrucks.length > 0) ? savedTrucks.length : 12;
-        const userName = companyDetails?.name || 'Harsh Dalal';
-        const userInitial = userName.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'HD';
+        const totalLRsDisplay = lorryReceipts.length;
+        const inTransitDisplay = (statusCounts['In Transit'] || 0) + (statusCounts['Out for Delivery'] || 0);
+        const totalPartiesDisplay = (savedParties && savedParties.length > 0) ? savedParties.length : uniqueConsignors;
+        const activeTrucksDisplay = savedTrucks ? savedTrucks.length : 0;
+        const companyNameTrimmed = companyDetails?.name?.trim() || '';
+        const userName = companyNameTrimmed || (userEmail ? userEmail.split('@')[0] : (isHi ? 'नया खाता' : 'New Account'));
+        const userInitial = companyNameTrimmed
+            ? companyNameTrimmed.split(/\s+/).map((n: string) => n[0]).join('').slice(0, 2).toUpperCase()
+            : (userEmail ? userEmail.slice(0, 2).toUpperCase() : 'BB');
         const userRoleDisplay = currentRole || 'Admin';
 
         // Time-based greeting
@@ -933,10 +938,121 @@ const Dashboard: React.FC<DashboardProps> = ({
             : currentHour < 17 
                 ? (isHi ? 'शुभ दोपहर' : 'Good Afternoon') 
                 : (isHi ? 'शुभ संध्या' : 'Good Evening');
-        const firstName = userName.split(' ')[0] || 'Harsh';
+        const firstName = companyNameTrimmed
+            ? companyNameTrimmed.split(/\s+/)[0]
+            : (userEmail ? userEmail.split('@')[0] : (isHi ? 'पार्टनर' : 'Partner'));
+
+        // Local YYYY-MM-DD for accurate Today comparison
+        const nowLocal = new Date();
+        const todayISO = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+        const yesterdayDate = new Date(nowLocal);
+        yesterdayDate.setDate(nowLocal.getDate() - 1);
+        const yesterdayISO = `${yesterdayDate.getFullYear()}-${String(yesterdayDate.getMonth() + 1).padStart(2, '0')}-${String(yesterdayDate.getDate()).padStart(2, '0')}`;
+
+        // Real-time Today at a Glance stats
+        const shipmentsTodayCount = lorryReceipts.filter(lr => lr.date && lr.date.startsWith(todayISO) && lr.status !== 'Cancelled').length;
+        const expectedDeliveriesCount = lorryReceipts.filter(
+            lr => lr.status === 'Booked' || lr.status === 'In Transit' || lr.status === 'Out for Delivery'
+        ).length;
+        const pendingInvoicesCount = lorryReceipts.filter(
+            lr => !lr.isInvoiceGenerated && lr.status !== 'Cancelled'
+        ).length;
+        const isFreshWorkspace = totalLRsDisplay === 0 && totalPartiesDisplay === 0 && activeTrucksDisplay === 0;
+
+        // Format real date/timestamp label for activity items
+        const formatActivityDate = (rawDate?: string | null) => {
+            if (!rawDate) return isHi ? 'लाइव' : 'Live';
+            const datePart = rawDate.split('T')[0];
+            if (datePart === todayISO) {
+                if (rawDate.includes('T')) {
+                    const parsed = new Date(rawDate);
+                    if (!isNaN(parsed.getTime())) {
+                        return parsed.toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' });
+                    }
+                }
+                return isHi ? 'आज' : 'Today';
+            }
+            if (datePart === yesterdayISO) return isHi ? 'कल' : 'Yesterday';
+            const parsed = new Date(rawDate);
+            if (!isNaN(parsed.getTime())) {
+                return parsed.toLocaleDateString('en-IN', { day: '2-digit', month: 'short' });
+            }
+            return datePart;
+        };
+
+        // Build real-time Recent Activity list strictly from live data
+        type ActivityItem = {
+            id: string;
+            type: 'lr' | 'party' | 'truck' | 'invoice';
+            title: string;
+            subtitle: string;
+            timeLabel: string;
+            sortTime: number;
+            onClick: () => void;
+        };
+        const liveActivities: ActivityItem[] = [];
+
+        lorryReceipts.slice(0, 6).forEach((lr, idx) => {
+            const lrValue = getLRFinancials(lr).totalFreight;
+            const timeSource = lr.status_updated_at || lr.date || '';
+            const sortTime = timeSource ? (new Date(timeSource).getTime() || (1000 - idx)) : (1000 - idx);
+            liveActivities.push({
+                id: `lr-${lr.lrNo}-${idx}`,
+                type: 'lr',
+                title: `LR #${lr.lrNo}`,
+                subtitle: `${lr.consignor?.name || lr.fromPlace || 'Origin'} → ${lr.toPlace || 'Destination'} • ₹${lrValue.toLocaleString('en-IN')}`,
+                timeLabel: formatActivityDate(lr.status_updated_at || lr.date),
+                sortTime,
+                onClick: () => onEditLR(lr.lrNo),
+            });
+        });
+
+        const latestInvoicedLR = lorryReceipts.find(lr => lr.isInvoiceGenerated);
+        if (latestInvoicedLR) {
+            const invTime = latestInvoicedLR.freightBillDate || latestInvoicedLR.date || '';
+            liveActivities.push({
+                id: `inv-${latestInvoicedLR.lrNo}`,
+                type: 'invoice',
+                title: isHi ? 'इनवॉइस जनरेट किया' : 'Invoice Generated',
+                subtitle: `${latestInvoicedLR.freightBillNo || latestInvoicedLR.invoiceNo || `LR #${latestInvoicedLR.lrNo}`} • ₹${getLRFinancials(latestInvoicedLR).totalFreight.toLocaleString('en-IN')}`,
+                timeLabel: formatActivityDate(invTime),
+                sortTime: invTime ? (new Date(invTime).getTime() || 500) : 500,
+                onClick: () => setCurrentView('invoices'),
+            });
+        }
+
+        if (savedParties && savedParties.length > 0) {
+            const latestParty = savedParties[0];
+            liveActivities.push({
+                id: `party-${latestParty.id || latestParty.name}`,
+                type: 'party',
+                title: isHi ? 'पार्टी रिकॉर्ड' : 'Party Saved',
+                subtitle: latestParty.name + (latestParty.city ? ` (${latestParty.city})` : ''),
+                timeLabel: isHi ? 'सक्रिय' : 'Active',
+                sortTime: 200,
+                onClick: () => setCurrentView('parties'),
+            });
+        }
+
+        if (savedTrucks && savedTrucks.length > 0) {
+            const latestTruck = savedTrucks[0];
+            liveActivities.push({
+                id: `truck-${latestTruck.id || latestTruck.truckNo}`,
+                type: 'truck',
+                title: isHi ? 'ट्रक पंजीकृत' : 'Truck in Fleet',
+                subtitle: latestTruck.truckNo + (latestTruck.truckType ? ` • ${latestTruck.truckType}` : ''),
+                timeLabel: latestTruck.status || (isHi ? 'सक्रिय' : 'Active'),
+                sortTime: 100,
+                onClick: () => setCurrentView('garage'),
+            });
+        }
+
+        const recentActivities = liveActivities
+            .sort((a, b) => b.sortTime - a.sortTime)
+            .slice(0, 4);
 
         // Formatted date string for Today at a Glance
-        const formattedTodayDate = new Date().toLocaleDateString('en-US', {
+        const formattedTodayDate = nowLocal.toLocaleDateString('en-US', {
             weekday: 'short',
             day: 'numeric',
             month: 'short',
@@ -1197,14 +1313,21 @@ const Dashboard: React.FC<DashboardProps> = ({
                         {/* Right: Notification Bell + User Profile */}
                         <div className="flex items-center gap-3 ml-auto">
                             {/* Notification Bell */}
-                            <div className="relative cursor-pointer p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors">
+                            <button
+                                type="button"
+                                onClick={onViewList}
+                                title={podsPending > 0 ? `${podsPending} pending PODs` : 'No pending alerts'}
+                                className="relative cursor-pointer p-2 rounded-xl text-slate-400 hover:text-white hover:bg-slate-800 transition-colors"
+                            >
                                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                     <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                                 </svg>
-                                <span className="absolute top-1.5 right-1.5 w-4 h-4 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
-                                    3
-                                </span>
-                            </div>
+                                {podsPending > 0 && (
+                                    <span className="absolute top-1.5 right-1.5 min-w-[16px] h-4 px-1 rounded-full bg-red-500 text-white text-[9px] font-bold flex items-center justify-center">
+                                        {podsPending}
+                                    </span>
+                                )}
+                            </button>
 
                             {/* User Profile with Interactive Dropdown */}
                             <div className="relative">
@@ -1371,6 +1494,46 @@ const Dashboard: React.FC<DashboardProps> = ({
                             </div>
                         </div>
 
+                        {/* Fresh Account Onboarding Banner (Shown only when user has 0 records) */}
+                        {isFreshWorkspace && (
+                            <div className="rounded-3xl bg-gradient-to-r from-blue-50 via-indigo-50 to-cyan-50 border border-blue-200/80 p-5 sm:p-6 shadow-xs flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+                                <div className="space-y-1 text-left">
+                                    <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-blue-600 text-white text-[10px] font-black uppercase tracking-wider">
+                                        <span>✨</span>
+                                        <span>{isHi ? 'नया खाता तैयार है' : 'Fresh Workspace Ready'}</span>
+                                    </div>
+                                    <h2 className="text-base sm:text-lg font-black text-slate-800">
+                                        {isHi
+                                            ? 'BiltyBook में आपका स्वागत है! शुरुआत करने के लिए अपनी पहली LR या कंपनी प्रोफ़ाइल जोड़ें।'
+                                            : 'Welcome to BiltyBook! Start fresh by setting up your Company Profile or creating your first LR.'}
+                                    </h2>
+                                    <p className="text-xs text-slate-600">
+                                        {isHi
+                                            ? 'आपके सभी आंकड़े, गतिविधि और कलेक्शन आपके लाइव डेटा के साथ रीयल-टाइम में अपडेट होंगे।'
+                                            : 'All metrics, recent activity, and LR values update in real time as you add records.'}
+                                    </p>
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+                                    {onOpenSettings && (
+                                        <button
+                                            type="button"
+                                            onClick={onOpenSettings}
+                                            className="px-3.5 py-2.5 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 font-bold text-xs shadow-xs transition cursor-pointer"
+                                        >
+                                            ⚙️ {isHi ? 'कंपनी सेटअप' : 'Setup Company'}
+                                        </button>
+                                    )}
+                                    <button
+                                        type="button"
+                                        onClick={onAddNew}
+                                        className="px-4 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-md shadow-blue-500/20 transition cursor-pointer"
+                                    >
+                                        + {isHi ? 'पहली LR बनाएं' : 'Create First LR'}
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
                         {/* ════════════════════════════════════════════════════════
                             4. 4 KPI STAT CARDS ROW
                         ════════════════════════════════════════════════════════ */}
@@ -1386,8 +1549,9 @@ const Dashboard: React.FC<DashboardProps> = ({
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
                                         </svg>
                                     </div>
-                                    <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full flex items-center gap-0.5">
-                                        <span>↑</span> 12%
+                                    <span className="text-[11px] font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full flex items-center gap-1">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                                        {shipmentsTodayCount > 0 ? `+${shipmentsTodayCount} ${isHi ? 'आज' : 'today'}` : (isHi ? 'लाइव' : 'Live')}
                                     </span>
                                 </div>
                                 <div className="mt-4 flex items-baseline justify-between">
@@ -1766,96 +1930,80 @@ const Dashboard: React.FC<DashboardProps> = ({
                                         </button>
                                     </div>
 
-                                    {/* Activity List Items */}
-                                    <div className="space-y-3.5">
-                                        {/* Item 1: Latest LR */}
-                                        <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100 hover:border-blue-200 transition-colors">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-xl bg-blue-100 text-blue-600 flex items-center justify-center">
-                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                                    </svg>
-                                                </div>
-                                                <div className="text-left">
-                                                    <div className="text-xs font-black text-slate-800">
-                                                        LR #{lorryReceipts[0]?.lrNo || 'BB001234'}
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500 font-medium">
-                                                        {isHi ? 'सफलतापूर्वक बनाया गया' : 'Created successfully'}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <span className="text-[10px] font-semibold text-slate-400">
-                                                2 mins ago
-                                            </span>
-                                        </div>
+                                    {/* Activity List Items (Real-time Live Data) */}
+                                    {recentActivities.length > 0 ? (
+                                        <div className="space-y-3.5">
+                                            {recentActivities.map((act) => {
+                                                const iconStyles =
+                                                    act.type === 'lr'
+                                                        ? 'bg-blue-100 text-blue-600'
+                                                        : act.type === 'party'
+                                                        ? 'bg-emerald-100 text-emerald-600'
+                                                        : act.type === 'truck'
+                                                        ? 'bg-orange-100 text-orange-600'
+                                                        : 'bg-purple-100 text-purple-600';
 
-                                        {/* Item 2: Party Added */}
-                                        <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100 hover:border-emerald-200 transition-colors">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-xl bg-emerald-100 text-emerald-600 flex items-center justify-center">
-                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
-                                                    </svg>
-                                                </div>
-                                                <div className="text-left">
-                                                    <div className="text-xs font-black text-slate-800">
-                                                        {isHi ? 'पार्टी जोड़ी गई' : 'Party Added'}
+                                                return (
+                                                    <div
+                                                        key={act.id}
+                                                        onClick={act.onClick}
+                                                        className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100 hover:border-blue-200 transition-colors cursor-pointer"
+                                                    >
+                                                        <div className="flex items-center gap-3 min-w-0">
+                                                            <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${iconStyles}`}>
+                                                                {act.type === 'party' ? (
+                                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z" />
+                                                                    </svg>
+                                                                ) : act.type === 'truck' ? (
+                                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 17a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4zM3 4h11v10H3V4zm11 3h4l3 4v3h-7V7z" />
+                                                                    </svg>
+                                                                ) : (
+                                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                                                                    </svg>
+                                                                )}
+                                                            </div>
+                                                            <div className="text-left min-w-0">
+                                                                <div className="text-xs font-black text-slate-800 truncate">
+                                                                    {act.title}
+                                                                </div>
+                                                                <div className="text-[11px] text-slate-500 font-medium truncate">
+                                                                    {act.subtitle}
+                                                                </div>
+                                                            </div>
+                                                        </div>
+                                                        <span className="text-[10px] font-semibold text-slate-400 shrink-0 ml-2">
+                                                            {act.timeLabel}
+                                                        </span>
                                                     </div>
-                                                    <div className="text-[11px] text-slate-500 font-medium">
-                                                        {savedParties?.[0]?.name || 'Sharma Transport Co.'}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                            <span className="text-[10px] font-semibold text-slate-400">
-                                                15 mins ago
-                                            </span>
+                                                );
+                                            })}
                                         </div>
-
-                                        {/* Item 3: Truck Updated */}
-                                        <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100 hover:border-orange-200 transition-colors">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-xl bg-orange-100 text-orange-600 flex items-center justify-center">
-                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 17a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4zM3 4h11v10H3V4zm11 3h4l3 4v3h-7V7z" />
-                                                    </svg>
-                                                </div>
-                                                <div className="text-left">
-                                                    <div className="text-xs font-black text-slate-800">
-                                                        {isHi ? 'ट्रक अपडेट हुआ' : 'Truck Updated'}
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500 font-medium">
-                                                        {savedTrucks?.[0]?.truckNo || 'HR 45 AB 1234'}
-                                                    </div>
-                                                </div>
+                                    ) : (
+                                        <div className="p-6 rounded-2xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-2.5 my-2">
+                                            <div className="w-12 h-12 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center mx-auto text-xl">
+                                                📋
                                             </div>
-                                            <span className="text-[10px] font-semibold text-slate-400">
-                                                1 hour ago
-                                            </span>
-                                        </div>
-
-                                        {/* Item 4: Invoice Generated */}
-                                        <div className="flex items-center justify-between p-3 rounded-2xl bg-slate-50 border border-slate-100 hover:border-purple-200 transition-colors">
-                                            <div className="flex items-center gap-3">
-                                                <div className="w-10 h-10 rounded-xl bg-purple-100 text-purple-600 flex items-center justify-center">
-                                                    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
-                                                    </svg>
-                                                </div>
-                                                <div className="text-left">
-                                                    <div className="text-xs font-black text-slate-800">
-                                                        {isHi ? 'इनवॉइस जनरेट किया' : 'Invoice Generated'}
-                                                    </div>
-                                                    <div className="text-[11px] text-slate-500 font-medium">
-                                                        INV #2025-0913
-                                                    </div>
-                                                </div>
+                                            <div className="text-sm font-black text-slate-800">
+                                                {isHi ? 'अभी कोई गतिविधि नहीं है' : 'No Recent Activity Yet'}
                                             </div>
-                                            <span className="text-[10px] font-semibold text-slate-400">
-                                                3 hours ago
-                                            </span>
+                                            <p className="text-xs text-slate-500 max-w-xs mx-auto">
+                                                {isHi
+                                                    ? 'जब आप अपनी पहली LR, पार्टी या ट्रक जोड़ेंगे तो लाइव अपडेट्स यहाँ दिखेंगे।'
+                                                    : 'Create your first LR, add a Party, or register a Truck to see real-time updates here.'}
+                                            </p>
+                                            <button
+                                                type="button"
+                                                onClick={onAddNew}
+                                                className="mt-1 inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+                                            >
+                                                <span>+</span>
+                                                <span>{isHi ? 'नई LR बनाएं' : 'Create First LR'}</span>
+                                            </button>
                                         </div>
-                                    </div>
+                                    )}
                                 </div>
                             </div>
 
@@ -1875,16 +2023,16 @@ const Dashboard: React.FC<DashboardProps> = ({
                                         </div>
                                     </div>
 
-                                    {/* 2x2 Grid */}
+                                    {/* 2x2 Grid (100% Live Data) */}
                                     <div className="grid grid-cols-2 gap-3 mb-5">
-                                        {/* Box 1 */}
+                                        {/* Box 1: Shipments Today */}
                                         <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between">
                                             <div>
                                                 <div className="text-[11px] font-bold text-slate-500">
                                                     {isHi ? 'आज के शिपमेंट' : 'Shipments Today'}
                                                 </div>
                                                 <div className="text-xl font-black text-slate-800 mt-1">
-                                                    8
+                                                    {shipmentsTodayCount}
                                                 </div>
                                             </div>
                                             <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center text-sm">
@@ -1892,14 +2040,14 @@ const Dashboard: React.FC<DashboardProps> = ({
                                             </div>
                                         </div>
 
-                                        {/* Box 2 */}
+                                        {/* Box 2: Expected Deliveries */}
                                         <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between">
                                             <div>
                                                 <div className="text-[11px] font-bold text-slate-500">
                                                     {isHi ? 'संभावित डिलीवरी' : 'Expected Deliveries'}
                                                 </div>
                                                 <div className="text-xl font-black text-slate-800 mt-1">
-                                                    5
+                                                    {expectedDeliveriesCount}
                                                 </div>
                                             </div>
                                             <div className="w-8 h-8 rounded-lg bg-orange-100 text-orange-600 flex items-center justify-center text-sm">
@@ -1907,14 +2055,17 @@ const Dashboard: React.FC<DashboardProps> = ({
                                             </div>
                                         </div>
 
-                                        {/* Box 3 */}
-                                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between">
+                                        {/* Box 3: Pending Invoices */}
+                                        <div
+                                            onClick={() => setCurrentView('invoices')}
+                                            className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 hover:border-red-200 transition-colors cursor-pointer flex items-center justify-between"
+                                        >
                                             <div>
                                                 <div className="text-[11px] font-bold text-slate-500">
                                                     {isHi ? 'पेंडिंग इनवॉइस' : 'Pending Invoices'}
                                                 </div>
                                                 <div className="text-xl font-black text-slate-800 mt-1">
-                                                    3
+                                                    {pendingInvoicesCount}
                                                 </div>
                                             </div>
                                             <div className="w-8 h-8 rounded-lg bg-red-100 text-red-600 flex items-center justify-center text-sm">
@@ -1922,17 +2073,25 @@ const Dashboard: React.FC<DashboardProps> = ({
                                             </div>
                                         </div>
 
-                                        {/* Box 4 */}
-                                        <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 flex items-center justify-between">
-                                            <div>
-                                                <div className="text-[11px] font-bold text-slate-500">
-                                                    {isHi ? 'कलेक्शन' : 'Collections'}
+                                        {/* Box 4: Total LR Value (based on live LRs, 0 if empty) */}
+                                        <div
+                                            onClick={() => setCurrentView('accounting')}
+                                            className="p-3.5 rounded-2xl bg-slate-50 border border-slate-100 hover:border-emerald-200 transition-colors cursor-pointer flex items-center justify-between"
+                                        >
+                                            <div className="min-w-0">
+                                                <div className="text-[11px] font-bold text-slate-500 truncate">
+                                                    {isHi ? 'कुल LR मूल्य' : 'Total LR Value'}
                                                 </div>
-                                                <div className="text-xl font-black text-emerald-600 mt-1">
-                                                    {totalFreight > 0 ? `₹ ${(totalFreight).toLocaleString('en-IN')}` : '₹ 1,25,000'}
+                                                <div className="text-xl font-black text-emerald-600 mt-1 truncate">
+                                                    {`₹ ${totalFreight.toLocaleString('en-IN')}`}
                                                 </div>
+                                                {totalLRsDisplay > 0 && (
+                                                    <div className="text-[10px] font-semibold text-slate-400 truncate">
+                                                        {isHi ? `कलेक्शन: ₹ ${totalCollected.toLocaleString('en-IN')}` : `Collected: ₹ ${totalCollected.toLocaleString('en-IN')}`}
+                                                    </div>
+                                                )}
                                             </div>
-                                            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center text-sm font-bold">
+                                            <div className="w-8 h-8 rounded-lg bg-emerald-100 text-emerald-600 flex items-center justify-center text-sm font-bold shrink-0">
                                                 ₹
                                             </div>
                                         </div>
@@ -2232,7 +2391,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                                 <div className="flex items-center gap-1.5 mt-0.5">
                                     {/* 3D Cargo Truck Container Graphic */}
                                     <div className="flex items-center bg-[#1e3a8a] text-white px-2 py-0.5 rounded text-[10px] lg:text-xs font-black font-mono shadow-xs">
-                                        SSK 2664
+                                        {lorryReceipts.find(l => l.status === 'In Transit')?.truckNo || savedTrucks?.[0]?.truckNo || (isHi ? 'लाइव' : 'LIVE')}
                                     </div>
                                     <span className="text-sm lg:text-base font-black text-teal-800">
                                         ({statusCounts['In Transit'] || 0})

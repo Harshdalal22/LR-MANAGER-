@@ -88,7 +88,8 @@ import {
     listenForAdminAccessRequests,
     approveAccessRequest,
     rejectAccessRequest,
-    checkOperatorRole
+    checkOperatorRole,
+    subscribeToDashboardChanges
 } from './services/supabaseService';
 import { t, Language } from './utils/translations';
 
@@ -184,6 +185,18 @@ const App: React.FC = () => {
     const [isSettingsModalOpen, setIsSettingsModalOpen] = useState(false);
     const [superAdminViewMode, setSuperAdminViewMode] = useState<'admin_panel' | 'user_app'>('admin_panel');
     const [showGadiDostPromo, setShowGadiDostPromo] = useState(false);
+
+    const clearCachedAccountData = () => {
+        try {
+            localStorage.removeItem('bilty_cached_lrs');
+            localStorage.removeItem('bilty_cached_parties');
+            localStorage.removeItem('bilty_cached_trucks');
+            localStorage.removeItem('bilty_cached_company');
+            localStorage.removeItem('bilty_cached_user_id');
+        } catch (e) {
+            console.warn('Failed to clear cached account data:', e);
+        }
+    };
 
     const isSuperAdmin = session?.user?.email === 'admin@ssk.com';
 
@@ -434,6 +447,7 @@ const App: React.FC = () => {
                         sessionStorage.removeItem('adminId');
                         sessionStorage.removeItem('roleSelected');
                         sessionStorage.removeItem('gadidost_login_promo_shown');
+                        clearCachedAccountData();
                         setShowGadiDostPromo(false);
                         setCurrentRole('Admin');
                         setLorryReceipts([]);
@@ -448,6 +462,14 @@ const App: React.FC = () => {
                     }
 
                     if (session) {
+                        const cachedUserId = localStorage.getItem('bilty_cached_user_id');
+                        if (cachedUserId && cachedUserId !== session.user.id) {
+                            clearCachedAccountData();
+                            setLorryReceipts([]);
+                            setSavedParties([]);
+                            setSavedTrucks([]);
+                            setCompanyDetails(defaultCompanyDetails);
+                        }
                         // ✅ FIX 1b: Unblock loading immediately, role check in background
                         setIsLoading(false);
 
@@ -511,7 +533,7 @@ const App: React.FC = () => {
         };
     }, []);
 
-    const fetchData = async () => {
+    const fetchData = async (silent = false) => {
         if (!session) {
             setIsLoading(false);
             return;
@@ -520,7 +542,15 @@ const App: React.FC = () => {
             setIsLoading(false);
             return;
         }
-        setIsDataLoading(true);
+        const cachedUserId = localStorage.getItem('bilty_cached_user_id');
+        if (cachedUserId !== session.user.id) {
+            clearCachedAccountData();
+            setLorryReceipts([]);
+            setSavedParties([]);
+            setSavedTrucks([]);
+            setCompanyDetails(defaultCompanyDetails);
+        }
+        if (!silent) setIsDataLoading(true);
         // Sub-users (Operators) are limited to the last 50 LRs
         const isSubUser = sessionStorage.getItem('currentRole') === 'Operator';
         const lrLimit = isSubUser ? 50 : undefined;
@@ -532,21 +562,26 @@ const App: React.FC = () => {
                 getSavedTrucks()
             ]);
             setLorryReceipts(lrs);
-            if (company) setCompanyDetails(company);
+            setCompanyDetails(company || defaultCompanyDetails);
             setSavedParties(parties);
             setSavedTrucks(trucks);
             try {
+                localStorage.setItem('bilty_cached_user_id', session.user.id);
                 localStorage.setItem('bilty_cached_lrs', JSON.stringify(lrs));
-                if (company) localStorage.setItem('bilty_cached_company', JSON.stringify(company));
+                if (company) {
+                    localStorage.setItem('bilty_cached_company', JSON.stringify(company));
+                } else {
+                    localStorage.removeItem('bilty_cached_company');
+                }
                 localStorage.setItem('bilty_cached_parties', JSON.stringify(parties));
                 localStorage.setItem('bilty_cached_trucks', JSON.stringify(trucks));
             } catch (cacheErr) {
                 console.warn('Failed to update localStorage caches:', cacheErr);
             }
         } catch (error) {
-            handleError(error, "Failed to load data");
+            if (!silent) handleError(error, "Failed to load data");
         } finally {
-            setIsDataLoading(false);
+            if (!silent) setIsDataLoading(false);
             setIsLoading(false);
         }
     };
@@ -555,9 +590,32 @@ const App: React.FC = () => {
         if (session) {
             fetchData();
         }
-    }, [session]);
+    }, [session?.user?.id]);
 
-    // ✅ FIX 3: Refresh LR list silently in background whenever user navigates
+    // Real-time Supabase sync for LRs, Parties, Trucks & Company Details
+    useEffect(() => {
+        if (!session || session.user?.email === 'gps@ssk.com') return;
+
+        let debounceTimer: ReturnType<typeof setTimeout> | null = null;
+        const scheduleSilentRefresh = () => {
+            if (debounceTimer) clearTimeout(debounceTimer);
+            debounceTimer = setTimeout(() => {
+                fetchData(true);
+            }, 400);
+        };
+
+        const unsubscribe = subscribeToDashboardChanges(scheduleSilentRefresh);
+        const handleFocusRefresh = () => fetchData(true);
+        window.addEventListener('focus', handleFocusRefresh);
+
+        return () => {
+            if (debounceTimer) clearTimeout(debounceTimer);
+            unsubscribe();
+            window.removeEventListener('focus', handleFocusRefresh);
+        };
+    }, [session?.user?.id]);
+
+    // ✅ FIX 3: Refresh live data silently in background whenever user navigates
     // to list or dashboard — prevents stale data after going back
     const prevViewRef = React.useRef<View | null>(null);
     useEffect(() => {
@@ -566,10 +624,7 @@ const App: React.FC = () => {
         prevViewRef.current = currentView;
         // Only re-fetch when arriving at list or dashboard from another view
         if ((currentView === 'list' || currentView === 'dashboard') && prev !== null && prev !== currentView) {
-            const isSubUser = sessionStorage.getItem('currentRole') === 'Operator';
-            getLorryReceipts(isSubUser ? 50 : undefined)
-                .then(lrs => setLorryReceipts(lrs))
-                .catch(err => console.warn('Background LR refresh failed:', err));
+            fetchData(true);
         }
     }, [currentView, session]);
 
@@ -700,14 +755,14 @@ const App: React.FC = () => {
                     : [savedLR, ...prev];
                 try {
                     localStorage.setItem('bilty_cached_lrs', JSON.stringify(updated));
-                } catch (e) {}
+                } catch (e) { }
                 return updated;
             });
             // Clear draft cache for this LR
             try {
                 localStorage.removeItem('bilty_lr_draft_new');
                 localStorage.removeItem(`bilty_lr_draft_edit_${savedLR.lrNo}`);
-            } catch (e) {}
+            } catch (e) { }
             toast.success('LR Saved Successfully! ✅', { id: toastId, duration: 3000 });
             if (currentRole === 'Operator') {
                 navigateTo('dashboard');
@@ -733,8 +788,8 @@ const App: React.FC = () => {
     };
 
     const handleUpdateInvoiceDetails = async (
-        lrNos: string[], 
-        invoiceNo: string, 
+        lrNos: string[],
+        invoiceNo: string,
         invoiceDate: string,
         rowDetails?: { lrNo: string; gatePassNo?: string; extraPoint?: number; detention?: number; freight?: number }[],
         invoiceNote?: string
@@ -753,8 +808,8 @@ const App: React.FC = () => {
                         gatePassNo: row !== undefined ? (row.gatePassNo || '') : lr.charges?.gatePassNo,
                         invoiceNote: invoiceNote !== undefined ? invoiceNote : lr.charges?.invoiceNote
                     };
-                    return { 
-                        ...lr, 
+                    return {
+                        ...lr,
                         freightBillNo: invoiceNo,
                         freightBillDate: invoiceDate,
                         isInvoiceGenerated: true,
@@ -780,11 +835,11 @@ const App: React.FC = () => {
         const toastId = toast.loading('Removing LRs from invoice...');
         try {
             await clearLRInvoiceDetails(lrNos);
-            setLorryReceipts(prev => prev.map(lr => lrNos.includes(lr.lrNo) ? { 
-                ...lr, 
-                freightBillNo: '', 
-                freightBillDate: null, 
-                isInvoiceGenerated: false 
+            setLorryReceipts(prev => prev.map(lr => lrNos.includes(lr.lrNo) ? {
+                ...lr,
+                freightBillNo: '',
+                freightBillDate: null,
+                isInvoiceGenerated: false
             } : lr));
             toast.success('LRs removed from invoice', { id: toastId });
         } catch (error) {
@@ -802,7 +857,7 @@ const App: React.FC = () => {
                 const updated = prev.filter(lr => lr.lrNo !== lrNo);
                 try {
                     localStorage.setItem('bilty_cached_lrs', JSON.stringify(updated));
-                } catch (e) {}
+                } catch (e) { }
                 return updated;
             });
             toast.success('LR Deleted', { id: toastId });
@@ -867,7 +922,7 @@ const App: React.FC = () => {
         toast.success('Signed out successfully.', { id: toastId });
         try {
             window.history.replaceState(null, '', window.location.pathname);
-        } catch {}
+        } catch { }
     };
 
     const handleEditLR = (lrNo: string) => {
@@ -1008,7 +1063,7 @@ const App: React.FC = () => {
         // RBAC Restriction logic
         const isManager = companyDetails.rbacEnabled && currentRole === 'Manager';
         const isOperator = currentRole === 'Operator';
-        
+
         // 'list' is now accessible to managers and operators
         const restrictedViewsManager: View[] = ['vehicle-hiring', 'booking-register', 'data-management', 'invoices'];
         // Operator can access LR list (non-invoiced only) but NOT invoices, vouchers, vehicle-hiring
@@ -1217,7 +1272,7 @@ const App: React.FC = () => {
     if (isLoading) {
         return (
             <div className="flex items-center justify-center min-h-screen bg-slate-950">
-                <RunningTruckLoader 
+                <RunningTruckLoader
                     statusMessage="Launching Bilty Book..."
                     subMessage="Loading Fleet, LR Records & Master Data..."
                     fullScreen={true}
@@ -1242,15 +1297,15 @@ const App: React.FC = () => {
                 <Toaster position="top-center" />
                 <Suspense fallback={
                     <div className="flex items-center justify-center min-h-screen bg-slate-950">
-                        <RunningTruckLoader 
+                        <RunningTruckLoader
                             statusMessage="Connecting Satellite GPS..."
                             subMessage="Tracking fleet locations..."
                         />
                     </div>
                 }>
-                    <GPSPanel 
-                        companyDetails={companyDetails} 
-                        onSignOut={handleSignOut} 
+                    <GPSPanel
+                        companyDetails={companyDetails}
+                        onSignOut={handleSignOut}
                         onUpdateDetails={handleUpdateDetails}
                         onUploadAsset={handleUploadAsset}
                     />
@@ -1266,7 +1321,7 @@ const App: React.FC = () => {
                 <Toaster position="top-center" />
                 <Suspense fallback={
                     <div className="flex items-center justify-center min-h-screen bg-slate-950">
-                        <RunningTruckLoader 
+                        <RunningTruckLoader
                             statusMessage="Launching Super Admin Powerhouse..."
                             subMessage="Root Access Activated for admin@ssk.com..."
                             fullScreen={true}
@@ -1314,7 +1369,7 @@ const App: React.FC = () => {
                 )}
                 <Suspense fallback={
                     <div className="flex items-center justify-center min-h-screen bg-slate-950">
-                        <RunningTruckLoader 
+                        <RunningTruckLoader
                             statusMessage="Loading BiltyBook.online..."
                             subMessage="Synchronizing transport fleet..."
                             fullScreen={true}
@@ -1396,7 +1451,7 @@ const App: React.FC = () => {
             <main className="max-w-[1680px] w-full mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-4 md:py-6 pb-[calc(env(safe-area-inset-bottom,0px)+2rem)]">
                 <Suspense fallback={
                     <div className="flex flex-col items-center justify-center min-h-[40vh] py-16">
-                        <RunningTruckLoader 
+                        <RunningTruckLoader
                             statusMessage="Loading Transport View..."
                             subMessage="Synchronizing logistics records..."
                         />
@@ -1407,37 +1462,37 @@ const App: React.FC = () => {
                 <AdBanner />
             </main>
             <Suspense fallback={null}>
-            {uploadingPODFor && (
-                <PODUploadModal
-                    isOpen={!!uploadingPODFor}
-                    onClose={() => setUploadingPODFor(null)}
-                    lr={uploadingPODFor}
-                    onUpload={async (lr, file) => {
-                        try {
-                            const updated = await uploadPOD(file, lr.lrNo);
-                            setLorryReceipts(prev => prev.map(r => r.lrNo === updated.lrNo ? updated : r));
-                            setUploadingPODFor(null);
-                            toast.success('POD uploaded successfully');
-                        } catch (e) {
-                            handleError(e, "Failed to upload POD");
-                        }
-                    }}
-                />
-            )}
-            {isPasswordResetting && (
-                <PasswordResetModal
-                    isOpen={isPasswordResetting}
-                    onSubmit={handleUpdatePassword}
-                    onCancel={() => setIsPasswordResetting(false)}
-                />
-            )}
-            {showRoleSelection && (
-                <RoleSelection
-                    onRoleSelect={handleRoleSelection}
-                    onCancel={handleCancelRoleSelection}
-                    onForgotPasskey={handleForgotPasskeyTrigger}
-                />
-            )}
+                {uploadingPODFor && (
+                    <PODUploadModal
+                        isOpen={!!uploadingPODFor}
+                        onClose={() => setUploadingPODFor(null)}
+                        lr={uploadingPODFor}
+                        onUpload={async (lr, file) => {
+                            try {
+                                const updated = await uploadPOD(file, lr.lrNo);
+                                setLorryReceipts(prev => prev.map(r => r.lrNo === updated.lrNo ? updated : r));
+                                setUploadingPODFor(null);
+                                toast.success('POD uploaded successfully');
+                            } catch (e) {
+                                handleError(e, "Failed to upload POD");
+                            }
+                        }}
+                    />
+                )}
+                {isPasswordResetting && (
+                    <PasswordResetModal
+                        isOpen={isPasswordResetting}
+                        onSubmit={handleUpdatePassword}
+                        onCancel={() => setIsPasswordResetting(false)}
+                    />
+                )}
+                {showRoleSelection && (
+                    <RoleSelection
+                        onRoleSelect={handleRoleSelection}
+                        onCancel={handleCancelRoleSelection}
+                        onForgotPasskey={handleForgotPasskeyTrigger}
+                    />
+                )}
             </Suspense>
             {isVerifyPasswordModalOpen && (
                 <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
@@ -1484,7 +1539,7 @@ const App: React.FC = () => {
                     </div>
                 </div>
             )}
-            
+
             {isAdminPanelOpen && (
                 <Suspense fallback={null}>
                     <div className="fixed inset-0 z-50 overflow-auto bg-gray-900">

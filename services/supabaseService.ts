@@ -1539,3 +1539,21 @@ export const deleteLedgerEntry = async (id: string) => {
     if (error) throw error;
 };
 
+/**
+ * Subscribe to real-time changes across core BiltyBook tables so dashboard
+ * metrics, recent activity, and lists stay synchronized live.
+ */
+export const subscribeToDashboardChanges = (onChange: () => void) => {
+    const channel = supabase
+        .channel('dashboard_live_sync')
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'lorry_receipts' }, onChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'saved_parties' }, onChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'saved_trucks' }, onChange)
+        .on('postgres_changes', { event: '*', schema: 'public', table: 'company_details' }, onChange)
+        .subscribe();
+
+    return () => {
+        supabase.removeChannel(channel);
+    };
+};
+

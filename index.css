@@ -1,0 +1,187 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ssk-blue: #1e3a8a;
+  --color-ssk-red: #dc2626;
+
+  --animate-fadeInUp: fadeInUp 0.6s ease-out forwards;
+  --animate-slideIn: slideIn 0.5s ease-out forwards;
+  --animate-fadeIn: fadeIn 0.25s ease-out forwards;
+  --animate-fade-in: fadeIn 0.25s ease-out forwards;
+  --animate-slideUp: slideUp 0.3s ease-out forwards;
+  --animate-slideInUp: fadeInUp 0.4s ease-out forwards;
+  --animate-biltyFlip: biltyFlip 0.8s ease-in-out infinite;
+  --animate-truckBounce: truckBounce 0.4s ease-in-out infinite;
+  --animate-truckBoost: truckBoost 1s ease-in-out forwards;
+  --animate-smokePuff: smokePuff 0.8s ease-out infinite;
+  --animate-roadDashes: roadDashes 0.5s linear infinite;
+  --animate-truckDriveAcross: truckDriveAcross 1.5s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+  --animate-floatSlow: floatSlow 3s ease-in-out infinite;
+  --animate-float: floatSlow 3s ease-in-out infinite;
+  --animate-float-delayed: floatSlow 3.5s ease-in-out 0.8s infinite;
+  --animate-pulseGlow: pulseGlow 2.5s ease-in-out infinite;
+  --animate-gradient: gradientShift 6s ease infinite;
+  --animate-in: fadeIn 0.2s ease-out forwards;
+}
+
+@keyframes fadeIn {
+  0% { opacity: 0; }
+  100% { opacity: 1; }
+}
+
+@keyframes slideUp {
+  0% { opacity: 0; transform: translateY(16px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes fadeInUp {
+  0% { opacity: 0; transform: translateY(20px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes slideIn {
+  0% { opacity: 0; transform: translateX(-20px); }
+  100% { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes biltyFlip {
+  0% { transform: rotateY(0deg); transform-origin: left; }
+  50% { transform: rotateY(-90deg); transform-origin: left; }
+  100% { transform: rotateY(-180deg); transform-origin: left; opacity: 0; }
+}
+
+@keyframes truckBounce {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-2.5px); }
+}
+
+@keyframes truckBoost {
+  0% { transform: translateX(0) scale(1); }
+  30% { transform: translateX(10px) scale(1.05); }
+  60% { transform: translateX(-4px) scale(0.98); }
+  100% { transform: translateX(0) scale(1); }
+}
+
+@keyframes smokePuff {
+  0% { opacity: 0.8; transform: translate(0, 0) scale(0.5); }
+  100% { opacity: 0; transform: translate(-16px, -12px) scale(1.8); }
+}
+
+@keyframes roadDashes {
+  0% { transform: translateX(0); }
+  100% { transform: translateX(-25%); }
+}
+
+@keyframes truckDriveAcross {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+
+@keyframes floatSlow {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-6px); }
+}
+
+@keyframes pulseGlow {
+  0%, 100% { opacity: 0.6; transform: scale(1); }
+  50% { opacity: 1; transform: scale(1.05); }
+}
+
+@keyframes gradientShift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+.clip-beam {
+  clip-path: polygon(0% 40%, 100% 0%, 100% 100%, 0% 60%);
+}
+
+.no-scrollbar::-webkit-scrollbar,
+.scrollbar-hide::-webkit-scrollbar {
+  display: none;
+}
+
+.no-scrollbar,
+.scrollbar-hide {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Safe Area & Mobile Ergonomics */
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+}
+
+html, body {
+  width: 100%;
+  min-height: 100%;
+  margin: 0;
+  padding: 0;
+  overscroll-behavior-y: none;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+input:focus, textarea:focus, select:focus {
+  box-shadow: 0 0 0 2px rgba(30, 58, 138, 0.35);
+  transition: box-shadow 0.15s ease-in-out;
+}
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+  #print-root, #print-root * {
+    visibility: visible;
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+  #print-root {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: block !important;
+  }
+  .print-copies-container {
+    width: 100% !important;
+  }
+  .print-page-wrapper {
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    display: block !important;
+    page-break-after: always;
+    break-after: page;
+  }
+  .print-page-wrapper:last-child {
+    page-break-after: auto;
+    break-after: auto;
+  }
+  .printable-area {
+    box-shadow: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    min-width: 100% !important;
+    margin: 0 auto !important;
+    padding: 3mm 4mm !important;
+    box-sizing: border-box !important;
+    transform: none !important;
+    page-break-inside: avoid !important;
+    break-inside: avoid !important;
+  }
+  @page {
+    margin: 4mm;
+  }
+  .page-break {
+    page-break-after: always;
+  }
+  .page-break:last-child {
+    page-break-after: auto;
+  }
+}

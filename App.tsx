@@ -3,12 +3,6 @@ import React, { useState, useEffect, lazy, Suspense } from 'react';
 import { Toaster, toast } from 'react-hot-toast';
 import { Session, Subscription } from '@supabase/supabase-js';
 import Auth from './components/Auth';
-import Header from './components/Header';
-import Dashboard from './components/Dashboard';
-import LRList from './components/LRList';
-import LRForm from './components/LRForm';
-import AdBanner from './components/AdBanner';
-import GadiDostPromoModal from './components/GadiDostPromoModal';
 import { RunningTruckLoader } from './components/BookTruckAnimation';
 
 // Helper to auto-recover when a new deployment creates new chunk hashes
@@ -36,7 +30,13 @@ function lazyRetry<T extends React.ComponentType<any>>(
     });
 }
 
-// Heavy components — lazy loaded with auto-retry
+// Heavy & post-login components — lazy loaded with auto-retry so Auth/Login loads instantly
+const Header = lazyRetry(() => import('./components/Header'));
+const Dashboard = lazyRetry(() => import('./components/Dashboard'));
+const LRList = lazyRetry(() => import('./components/LRList'));
+const LRForm = lazyRetry(() => import('./components/LRForm'));
+const AdBanner = lazyRetry(() => import('./components/AdBanner'));
+const GadiDostPromoModal = lazyRetry(() => import('./components/GadiDostPromoModal'));
 const VehicleHiring = lazyRetry(() => import('./components/VehicleHiring'));
 const BookingRegister = lazyRetry(() => import('./components/BookingRegister'));
 const DataManagement = lazyRetry(() => import('./components/DataManagement'));
@@ -160,7 +160,23 @@ const App: React.FC = () => {
         return null;
     });
     const [viewHistory, setViewHistory] = useState<View[]>([]);
-    const [isLoading, setIsLoading] = useState(true);
+    const [isLoading, setIsLoading] = useState<boolean>(() => {
+        try {
+            const hash = window.location.hash || '';
+            if (hash.includes('access_token=') || hash.includes('type=recovery') || window.location.search.includes('code=')) {
+                return true;
+            }
+            for (let i = 0; i < localStorage.length; i++) {
+                const k = localStorage.key(i);
+                if (k && k.startsWith('sb-') && k.endsWith('-auth-token')) {
+                    return true;
+                }
+            }
+        } catch {
+            // ignore storage errors
+        }
+        return false;
+    });
     const [isDataLoading, setIsDataLoading] = useState(false);
     const [uploadingPODFor, setUploadingPODFor] = useState<LorryReceipt | null>(null);
     const [language, setLanguage] = useState<Language>(() => {
@@ -533,6 +549,8 @@ const App: React.FC = () => {
         };
     }, []);
 
+    const lastFetchedAtRef = React.useRef<number>(0);
+
     const fetchData = async (silent = false) => {
         if (!session) {
             setIsLoading(false);
@@ -565,6 +583,7 @@ const App: React.FC = () => {
             setCompanyDetails(company || defaultCompanyDetails);
             setSavedParties(parties);
             setSavedTrucks(trucks);
+            lastFetchedAtRef.current = Date.now();
             try {
                 localStorage.setItem('bilty_cached_user_id', session.user.id);
                 localStorage.setItem('bilty_cached_lrs', JSON.stringify(lrs));
@@ -605,7 +624,11 @@ const App: React.FC = () => {
         };
 
         const unsubscribe = subscribeToDashboardChanges(scheduleSilentRefresh);
-        const handleFocusRefresh = () => fetchData(true);
+        const handleFocusRefresh = () => {
+            if (Date.now() - lastFetchedAtRef.current > 15000) {
+                fetchData(true);
+            }
+        };
         window.addEventListener('focus', handleFocusRefresh);
 
         return () => {
@@ -615,16 +638,16 @@ const App: React.FC = () => {
         };
     }, [session?.user?.id]);
 
-    // ✅ FIX 3: Refresh live data silently in background whenever user navigates
-    // to list or dashboard — prevents stale data after going back
+    // Refresh live data silently when returning to list/dashboard (with 15s cooldown to keep tab switches instant)
     const prevViewRef = React.useRef<View | null>(null);
     useEffect(() => {
         if (!session || session.user?.email === 'gps@ssk.com') return;
         const prev = prevViewRef.current;
         prevViewRef.current = currentView;
-        // Only re-fetch when arriving at list or dashboard from another view
         if ((currentView === 'list' || currentView === 'dashboard') && prev !== null && prev !== currentView) {
-            fetchData(true);
+            if (Date.now() - lastFetchedAtRef.current > 15000) {
+                fetchData(true);
+            }
         }
     }, [currentView, session]);
 
@@ -1412,11 +1435,13 @@ const App: React.FC = () => {
                             onSignOut={handleSignOut}
                         />
                     )}
+                    {showGadiDostPromo && (
+                        <GadiDostPromoModal
+                            isOpen={showGadiDostPromo}
+                            onClose={() => setShowGadiDostPromo(false)}
+                        />
+                    )}
                 </Suspense>
-                <GadiDostPromoModal
-                    isOpen={showGadiDostPromo}
-                    onClose={() => setShowGadiDostPromo(false)}
-                />
             </div>
         );
     }
@@ -1438,28 +1463,30 @@ const App: React.FC = () => {
                     </button>
                 </div>
             )}
-            <Header
-                companyDetails={companyDetails}
-                onUpdateDetails={handleUpdateDetails}
-                onUploadAsset={handleUploadAsset}
-                userEmail={session?.user?.email}
-                onSignOut={handleSignOut}
-                language={language}
-                setLanguage={handleSetLanguage}
-                currentRole={currentRole}
-                onRoleChange={handleRoleChangeRequest}
-                onForgotPasskey={handleForgotPasskeyTrigger}
-                settingsTrigger={headerSettingsTrigger}
-                isOperator={currentRole === 'Operator'}
-                onOpenAdminPanel={handleOpenAdminPanel}
-                onLogoClick={() => {
-                    setEditingLR(null);
-                    setIsSettingsModalOpen(false);
-                    setIsAdminPanelOpen(false);
-                    setDashboardSection(null);
-                    navigateTo('dashboard');
-                }}
-            />
+            <Suspense fallback={<div className="h-14 bg-slate-100 border-b border-slate-200" />}>
+                <Header
+                    companyDetails={companyDetails}
+                    onUpdateDetails={handleUpdateDetails}
+                    onUploadAsset={handleUploadAsset}
+                    userEmail={session?.user?.email}
+                    onSignOut={handleSignOut}
+                    language={language}
+                    setLanguage={handleSetLanguage}
+                    currentRole={currentRole}
+                    onRoleChange={handleRoleChangeRequest}
+                    onForgotPasskey={handleForgotPasskeyTrigger}
+                    settingsTrigger={headerSettingsTrigger}
+                    isOperator={currentRole === 'Operator'}
+                    onOpenAdminPanel={handleOpenAdminPanel}
+                    onLogoClick={() => {
+                        setEditingLR(null);
+                        setIsSettingsModalOpen(false);
+                        setIsAdminPanelOpen(false);
+                        setDashboardSection(null);
+                        navigateTo('dashboard');
+                    }}
+                />
+            </Suspense>
             <main className="max-w-[1680px] w-full mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-4 md:py-6 pb-[calc(env(safe-area-inset-bottom,0px)+2rem)]">
                 <Suspense fallback={
                     <div className="flex flex-col items-center justify-center min-h-[40vh] py-16">
@@ -1471,7 +1498,9 @@ const App: React.FC = () => {
                 }>
                     {renderContent()}
                 </Suspense>
-                <AdBanner />
+                <Suspense fallback={null}>
+                    <AdBanner />
+                </Suspense>
             </main>
             <Suspense fallback={null}>
                 {uploadingPODFor && (
@@ -1584,10 +1613,14 @@ const App: React.FC = () => {
                     />
                 </Suspense>
             )}
-            <GadiDostPromoModal
-                isOpen={showGadiDostPromo}
-                onClose={() => setShowGadiDostPromo(false)}
-            />
+            {showGadiDostPromo && (
+                <Suspense fallback={null}>
+                    <GadiDostPromoModal
+                        isOpen={showGadiDostPromo}
+                        onClose={() => setShowGadiDostPromo(false)}
+                    />
+                </Suspense>
+            )}
         </div>
     );
 };

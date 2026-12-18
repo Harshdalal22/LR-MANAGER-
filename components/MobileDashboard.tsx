@@ -1036,11 +1036,18 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 </span>
                             </div>
                             <div className="relative py-2 flex items-center justify-center">
-                                <img
-                                    src="/garage_truck.png"
-                                    alt="Garage Truck"
-                                    className="max-h-32 w-auto object-contain filter drop-shadow-[0_12px_20px_rgba(0,0,0,0.6)] transform group-hover:scale-105 transition-transform duration-300"
-                                />
+                                <picture>
+                                    <source srcSet="/garage_truck.webp" type="image/webp" />
+                                    <img
+                                        src="/garage_truck.png"
+                                        alt="Garage Truck"
+                                        width={1192}
+                                        height={500}
+                                        loading="lazy"
+                                        decoding="async"
+                                        className="max-h-32 w-auto object-contain filter drop-shadow-[0_12px_20px_rgba(0,0,0,0.6)] transform group-hover:scale-105 transition-transform duration-300"
+                                    />
+                                </picture>
                             </div>
                             <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-700/60">
                                 <span className="font-bold text-slate-200">Heavy Commercial Delivery Vehicle</span>

@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { LorryReceipt, LRStatus, View } from '../types';
 import { CurrencyRupeeIcon, TruckIcon, UsersIcon, ListIcon, CreateIcon, PencilIcon, CheckCircleIcon, ClockIcon, XIcon, UploadIcon, DashboardIcon, InvoiceIcon, DocumentTextIcon, ArrowLeftIcon, CogIcon, ExclamationTriangleIcon, PhoneIcon } from './icons';
 import { Language, t } from '../utils/translations';
 import { BiltyBook3D, LogisticsTruck3D, RunningTruckLoader } from './BookTruckAnimation';
-import { MobileDashboard } from './MobileDashboard';
+
+const MobileDashboard = lazy(() => import('./MobileDashboard').then(m => ({ default: m.MobileDashboard })));
 
 interface DashboardProps {
     lorryReceipts: LorryReceipt[];
@@ -801,6 +802,16 @@ const Dashboard: React.FC<DashboardProps> = ({
 
     // --- Metric Calculations & Language Flag ---
     const isHi = language === 'hi';
+    const [isDesktopViewport, setIsDesktopViewport] = useState<boolean>(() =>
+        typeof window !== 'undefined' ? window.matchMedia('(min-width: 1024px)').matches : true
+    );
+    useEffect(() => {
+        if (typeof window === 'undefined') return;
+        const mq = window.matchMedia('(min-width: 1024px)');
+        const onChange = (e: MediaQueryListEvent) => setIsDesktopViewport(e.matches);
+        mq.addEventListener('change', onChange);
+        return () => mq.removeEventListener('change', onChange);
+    }, []);
     const totalLRs = lorryReceipts.length;
     const activeLRs = lorryReceipts.filter(lr => lr.status !== 'Cancelled');
     const totalFreight = activeLRs.reduce((sum, lr) => sum + getLRFinancials(lr).totalFreight, 0);
@@ -893,33 +904,38 @@ const Dashboard: React.FC<DashboardProps> = ({
     const [transitLoading, setTransitLoading] = useState<{ active: boolean; target: 'lr' | 'data'; title: string; sub: string } | null>(null);
 
     const handleSelectLR = () => {
-        setTransitLoading({
-            active: true,
-            target: 'lr',
-            title: isHi ? 'LR प्रबंधन में जा रहे हैं...' : 'Dispatching to LR Management...',
-            sub: isHi ? 'फ्लीट, बिल्टी रिकॉर्ड्स और शिपमेंट लोड हो रहे हैं...' : 'Loading Fleet, Bilty Records & Transport Desk...'
-        });
-        setTimeout(() => {
-            setActiveSection('lr');
-            setTransitLoading(null);
-        }, 450);
+        setActiveSection('lr');
     };
 
     const handleSelectData = () => {
-        setTransitLoading({
-            active: true,
-            target: 'data',
-            title: isHi ? 'डेटा रजिस्टर और खाता खोल रहे हैं...' : 'Opening Bilty Register & Master Data...',
-            sub: isHi ? 'कंपनी सेटिंग्स, पार्टीज और वाहन सूची लोड हो रही है...' : 'Synchronizing Ledger Entries, Parties & Truck Fleet...'
-        });
-        setTimeout(() => {
-            setCurrentView('data-management');
-            setTransitLoading(null);
-        }, 450);
+        setCurrentView('data-management');
     };
 
     // ─── HOME SCREEN (shown when no section is selected) ─────────────────────
     if (activeSection === null) {
+        if (!isDesktopViewport) {
+            return (
+                <div className="min-h-screen w-full bg-slate-100">
+                    <Suspense fallback={<div className="min-h-screen bg-[#080d1a]" />}>
+                        <MobileDashboard
+                            lorryReceipts={lorryReceipts}
+                            savedParties={savedParties}
+                            savedTrucks={savedTrucks}
+                            companyDetails={companyDetails}
+                            currentRole={currentRole}
+                            onAddNew={onAddNew}
+                            onViewList={onViewList}
+                            onEditLR={onEditLR}
+                            setCurrentView={setCurrentView}
+                            onOpenSettings={onOpenSettings}
+                            onOpenAdminPanel={onOpenAdminPanel}
+                            onSignOut={onSignOut}
+                            isHi={isHi}
+                        />
+                    </Suspense>
+                </div>
+            );
+        }
         const totalLRsDisplay = lorryReceipts.length;
         const inTransitDisplay = (statusCounts['In Transit'] || 0) + (statusCounts['Out for Delivery'] || 0);
         const totalPartiesDisplay = (savedParties && savedParties.length > 0) ? savedParties.length : uniqueConsignors;
@@ -1060,28 +1076,7 @@ const Dashboard: React.FC<DashboardProps> = ({
         });
 
         return (
-            <>
-                {/* Mobile View (< lg) */}
-                <div className="block lg:hidden min-h-screen w-full bg-slate-100">
-                    <MobileDashboard
-                        lorryReceipts={lorryReceipts}
-                        savedParties={savedParties}
-                        savedTrucks={savedTrucks}
-                        companyDetails={companyDetails}
-                        currentRole={currentRole}
-                        onAddNew={onAddNew}
-                        onViewList={onViewList}
-                        onEditLR={onEditLR}
-                        setCurrentView={setCurrentView}
-                        onOpenSettings={onOpenSettings}
-                        onOpenAdminPanel={onOpenAdminPanel}
-                        onSignOut={onSignOut}
-                        isHi={isHi}
-                    />
-                </div>
-
-                {/* Desktop View (lg and up) */}
-                <div className="hidden lg:flex min-h-screen bg-[#080d1a] text-slate-100 flex-row antialiased font-sans select-none">
+            <div className="flex min-h-screen bg-[#080d1a] text-slate-100 flex-row antialiased font-sans select-none">
                 
                 {/* ════════════════════════════════════════════════════════════════
                     1. LEFT SIDEBAR (Desktop only - lg and up)
@@ -1265,7 +1260,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         <div 
                             className="rounded-2xl p-4 relative overflow-hidden text-white shadow-xl min-h-[140px] flex flex-col justify-end border border-slate-700/60"
                             style={{
-                                backgroundImage: "linear-gradient(to top, rgba(6, 11, 25, 0.95) 0%, rgba(6, 11, 25, 0.4) 100%), url('/hero_banner.jpg')",
+                                backgroundImage: "linear-gradient(to top, rgba(6, 11, 25, 0.95) 0%, rgba(6, 11, 25, 0.4) 100%), url('/hero_banner.webp')",
                                 backgroundSize: 'cover',
                                 backgroundPosition: 'center'
                             }}
@@ -1482,7 +1477,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         <div 
                             className="rounded-[28px] overflow-hidden relative shadow-xl min-h-[220px] sm:min-h-[250px] flex items-center p-6 sm:p-10 border border-slate-700/50"
                             style={{
-                                backgroundImage: "linear-gradient(90deg, rgba(8, 15, 30, 0.94) 0%, rgba(8, 15, 30, 0.82) 50%, rgba(8, 15, 30, 0.3) 100%), url('/hero_banner.jpg')",
+                                backgroundImage: "linear-gradient(90deg, rgba(8, 15, 30, 0.94) 0%, rgba(8, 15, 30, 0.82) 50%, rgba(8, 15, 30, 0.3) 100%), url('/hero_banner.webp')",
                                 backgroundSize: 'cover',
                                 backgroundPosition: 'center'
                             }}
@@ -2221,8 +2216,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                         fullScreen={true}
                     />
                 )}
-                </div>
-            </>
+            </div>
         );
     }
 

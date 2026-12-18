@@ -140,11 +140,17 @@ const TruckStudioGraphic: React.FC<{
 
             {/* Realistic Delivery Box Truck from Studio Mockup */}
             <div className={`relative w-full flex items-center justify-center transition-all duration-300 ${isHonking ? 'scale-105 animate-bounce' : 'hover:scale-[1.02]'}`}>
-                <img 
-                    src="/garage_truck.png" 
-                    alt={`${make} Commercial Delivery Truck - Truck Garage`} 
-                    className="w-full max-h-56 sm:max-h-68 object-contain filter drop-shadow-[0_20px_35px_rgba(0,0,0,0.4)]" 
-                />
+                <picture className="w-full flex items-center justify-center">
+                    <source srcSet="/garage_truck.webp" type="image/webp" />
+                    <img 
+                        src="/garage_truck.png" 
+                        alt={`${make} Commercial Delivery Truck - Truck Garage`} 
+                        width={1192}
+                        height={500}
+                        decoding="async"
+                        className="w-full max-h-56 sm:max-h-68 object-contain filter drop-shadow-[0_20px_35px_rgba(0,0,0,0.4)]" 
+                    />
+                </picture>
 
                 {/* Interactive Headlight Beam when lightsOn is true */}
                 {lightsOn && (

@@ -160,28 +160,48 @@ const GPSPanel: React.FC<GPSPanelProps> = ({ companyDetails, onSignOut, onUpdate
         }
     };
 
-    const generatePdf = (invoice: GPSInvoice) => {
+    const loadHtml2Pdf = (): Promise<any> => {
+        if (typeof (window as any).html2pdf !== 'undefined') {
+            return Promise.resolve((window as any).html2pdf);
+        }
+        return new Promise((resolve, reject) => {
+            const script = document.createElement('script');
+            script.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js';
+            script.async = true;
+            script.onload = () => resolve((window as any).html2pdf);
+            script.onerror = () => reject(new Error('Failed to load PDF generator'));
+            document.head.appendChild(script);
+        });
+    };
+
+    const generatePdf = async (invoice: GPSInvoice) => {
         setIsGeneratingPdfFor(invoice);
-        setTimeout(() => {
-            const element = pdfRef.current;
-            if (!element) {
-                toast.error("Error generating PDF");
-                setIsGeneratingPdfFor(null);
-                return;
-            }
+        try {
+            const html2pdfLib = await loadHtml2Pdf();
+            setTimeout(() => {
+                const element = pdfRef.current;
+                if (!element) {
+                    toast.error("Error generating PDF");
+                    setIsGeneratingPdfFor(null);
+                    return;
+                }
 
-            const opt = {
-                margin: 0,
-                filename: `Invoice_${invoice.invoiceNo}.pdf`,
-                image: { type: 'jpeg', quality: 0.98 },
-                html2canvas: { scale: 2, useCORS: true, letterRendering: true },
-                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-            };
+                const opt = {
+                    margin: 0,
+                    filename: `Invoice_${invoice.invoiceNo}.pdf`,
+                    image: { type: 'jpeg', quality: 0.98 },
+                    html2canvas: { scale: 2, useCORS: true, letterRendering: true },
+                    jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+                };
 
-            html2pdf().from(element).set(opt).save().then(() => {
-                setIsGeneratingPdfFor(null);
-            });
-        }, 500);
+                html2pdfLib().from(element).set(opt).save().then(() => {
+                    setIsGeneratingPdfFor(null);
+                });
+            }, 400);
+        } catch (err: any) {
+            toast.error(err?.message || "Failed to generate PDF");
+            setIsGeneratingPdfFor(null);
+        }
     };
 
     const handleOpenForm = () => {

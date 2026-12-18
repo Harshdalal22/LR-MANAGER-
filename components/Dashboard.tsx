@@ -1088,14 +1088,31 @@ const Dashboard: React.FC<DashboardProps> = ({
                 ════════════════════════════════════════════════════════════════ */}
                 <aside className="hidden lg:flex flex-col w-64 xl:w-72 bg-[#0a0f1e] border-r border-slate-800/80 shrink-0 min-h-screen p-5 justify-between sticky top-0 h-screen overflow-y-auto">
                     <div>
-                        {/* Brand Logo Header */}
-                        <div className="flex items-center gap-3 px-2 py-2 mb-8">
-                            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-blue-500/30">
-                                <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 17a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z" />
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10h2m8 0h3m0 0l3-5.5a1 1 0 00-.2-.5l-1.8-2a1 1 0 00-.7-.4H13v8.4m5 0h2" />
-                                </svg>
-                            </div>
+                        {/* Brand Logo Header (Click to go Home) */}
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setActiveSection(null);
+                                setCurrentView('dashboard');
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            title={isHi ? 'होम स्क्रीन पर जाएं' : 'Go to Home Screen'}
+                            className="w-full flex items-center gap-3 px-2 py-2 mb-8 text-left cursor-pointer group hover:opacity-90 active:scale-[0.98] transition-all focus:outline-none"
+                        >
+                            {companyDetails?.logoUrl ? (
+                                <img
+                                    src={companyDetails.logoUrl}
+                                    alt="Company Logo"
+                                    className="w-10 h-10 rounded-2xl object-contain bg-white/95 p-1 shadow-lg shadow-blue-500/20 group-hover:scale-105 transition-transform"
+                                />
+                            ) : (
+                                <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-blue-600 to-cyan-500 flex items-center justify-center text-white shadow-lg shadow-blue-500/30 group-hover:scale-105 transition-transform">
+                                    <svg className="w-6 h-6" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M8 17a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z" />
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10h2m8 0h3m0 0l3-5.5a1 1 0 00-.2-.5l-1.8-2a1 1 0 00-.7-.4H13v8.4m5 0h2" />
+                                    </svg>
+                                </div>
+                            )}
                             <div>
                                 <div className="text-xl font-black tracking-tight leading-none">
                                     <span className="text-white">BiltyBook</span>
@@ -1105,7 +1122,7 @@ const Dashboard: React.FC<DashboardProps> = ({
                                     {isHi ? 'ट्रांसपोर्ट व्यवसाय सरल बनाएं' : 'Simplify Your Transport Business'}
                                 </div>
                             </div>
-                        </div>
+                        </button>
 
                         {/* Navigation Links */}
                         <nav className="space-y-1.5">
@@ -1273,18 +1290,31 @@ const Dashboard: React.FC<DashboardProps> = ({
                     
                     {/* ── TOP HEADER BAR ── */}
                     <header className="sticky top-0 z-30 bg-[#080d1a] border-b border-slate-800/80 px-4 sm:px-6 lg:px-8 py-3.5 flex items-center justify-between gap-4">
-                        {/* Mobile Brand (visible only on screens < lg) */}
-                        <div className="flex lg:hidden items-center gap-2">
-                            <div className="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white">
-                                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M8 17a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z" />
-                                    <path strokeLinecap="round" strokeLinejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10h2m8 0h3m0 0l3-5.5a1 1 0 00-.2-.5l-1.8-2a1 1 0 00-.7-.4H13v8.4m5 0h2" />
-                                </svg>
-                            </div>
+                        {/* Mobile Brand (visible only on screens < lg, click to go Home) */}
+                        <button
+                            type="button"
+                            onClick={() => {
+                                setActiveSection(null);
+                                setCurrentView('dashboard');
+                                window.scrollTo({ top: 0, behavior: 'smooth' });
+                            }}
+                            title={isHi ? 'होम स्क्रीन पर जाएं' : 'Go to Home Screen'}
+                            className="flex lg:hidden items-center gap-2 text-left cursor-pointer hover:opacity-90 transition-opacity focus:outline-none"
+                        >
+                            {companyDetails?.logoUrl ? (
+                                <img src={companyDetails.logoUrl} alt="Logo" className="w-8 h-8 rounded-xl object-contain bg-white/95 p-0.5" />
+                            ) : (
+                                <div className="w-8 h-8 rounded-xl bg-blue-600 flex items-center justify-center text-white">
+                                    <svg className="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M8 17a2 2 0 100-4 2 2 0 000 4zm10 0a2 2 0 100-4 2 2 0 000 4z" />
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M13 16V6a1 1 0 00-1-1H4a1 1 0 00-1 1v10h2m8 0h3m0 0l3-5.5a1 1 0 00-.2-.5l-1.8-2a1 1 0 00-.7-.4H13v8.4m5 0h2" />
+                                    </svg>
+                                </div>
+                            )}
                             <span className="text-base font-black text-white">
                                 BiltyBook<span className="text-cyan-400">.online</span>
                             </span>
-                        </div>
+                        </button>
 
                         {/* Search Input Bar */}
                         <div className="relative flex-1 max-w-md hidden sm:block">

@@ -20,6 +20,7 @@ interface HeaderProps {
     settingsTrigger?: number;
     isOperator?: boolean;
     onOpenAdminPanel?: () => void;
+    onLogoClick?: () => void;
 }
 
 const Header: React.FC<HeaderProps> = ({
@@ -35,7 +36,8 @@ const Header: React.FC<HeaderProps> = ({
     onForgotPasskey,
     settingsTrigger,
     isOperator,
-    onOpenAdminPanel
+    onOpenAdminPanel,
+    onLogoClick
 }) => {
     const [isSettingsOpen, setIsSettingsOpen] = useState(false);
     const [localDetails, setLocalDetails] = useState(companyDetails);
@@ -157,19 +159,24 @@ const Header: React.FC<HeaderProps> = ({
     return (
         <header className="bg-slate-100/90 backdrop-blur-md text-slate-800 border-b border-slate-200 shadow-xs sticky top-0 z-30 transition-all pt-[calc(env(safe-area-inset-top,0px)+0.25rem)]">
             <div className="container mx-auto px-3 sm:px-6 py-2.5 flex flex-row justify-between items-center gap-2 sm:gap-4">
-                {/* Brand Logo & Name */}
-                <div className="flex items-center space-x-2 sm:space-x-3 flex-1 min-w-0">
+                {/* Brand Logo & Name (Click to return Home) */}
+                <button
+                    type="button"
+                    onClick={onLogoClick}
+                    title={language === 'hi' ? 'होम स्क्रीन पर जाएं' : 'Go to Home Screen'}
+                    className="flex items-center space-x-2 sm:space-x-3 flex-1 min-w-0 text-left cursor-pointer group hover:opacity-85 active:scale-[0.99] transition-all focus:outline-none"
+                >
                     {companyDetails.logoUrl ? (
-                        <img src={companyDetails.logoUrl} alt="Logo" className="h-8 sm:h-10 w-auto max-w-[40px] sm:max-w-[60px] object-contain rounded-xl shadow-xs" />
+                        <img src={companyDetails.logoUrl} alt="Logo" className="h-8 sm:h-10 w-auto max-w-[40px] sm:max-w-[60px] object-contain rounded-xl shadow-xs group-hover:scale-105 transition-transform" />
                     ) : (
-                        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-500 to-orange-400 text-white font-black flex items-center justify-center text-xs shadow-xs">
+                        <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-amber-500 to-orange-400 text-white font-black flex items-center justify-center text-xs shadow-xs group-hover:scale-105 transition-transform">
                             🚛
                         </div>
                     )}
-                    <h1 className="text-sm sm:text-lg md:text-xl font-black italic tracking-tight text-slate-900 truncate font-serif">
+                    <h1 className="text-sm sm:text-lg md:text-xl font-black italic tracking-tight text-slate-900 truncate font-serif group-hover:text-blue-700 transition-colors">
                         {companyDetails.name || 'SSK Cargo Services Pvt'}
                     </h1>
-                </div>
+                </button>
 
                 {/* Right Actions & User Controls */}
                 <div className="flex items-center gap-2 sm:gap-3 shrink-0">

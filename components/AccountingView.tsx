@@ -15,6 +15,15 @@ import {
 } from '../services/fuelPriceService';
 import { toast } from 'react-hot-toast';
 import { openWhatsAppDirect } from '../utils/whatsapp';
+import {
+    AccountingReportConfig,
+    exportAccountingExcel,
+    exportAccountingMultiSheetExcel,
+    exportAccountingPDF,
+    printAccountingReport,
+    buildPaymentReceiptConfig,
+    buildExpenseVoucherConfig,
+} from '../utils/accountingExport';
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 interface AccountingViewProps {
@@ -23,6 +32,7 @@ interface AccountingViewProps {
     savedParties: SavedParty[];
     savedTrucks?: SavedTruck[];
     onBack: () => void;
+    onGoHome?: () => void;
     onOpenGarage?: (truckNo?: string) => void;
     initialTab?: AccTab;
     onTabChange?: (tab: AccTab) => void;
@@ -55,6 +65,87 @@ const StatCard = ({ label, value, sub, color, icon }: { label: string; value: st
     </div>
 );
 
+/**
+ * Unified Excel (.xlsx), PDF, and Print action bar reused across every Accounting tab.
+ */
+const ExportActionBar = ({
+    getConfig,
+    compact = false,
+}: {
+    getConfig: () => AccountingReportConfig;
+    compact?: boolean;
+}) => {
+    const [busy, setBusy] = useState<'excel' | 'pdf' | null>(null);
+    const pad = compact ? 'px-2.5 py-1.5 text-xs' : 'px-3 py-2 text-xs';
+
+    const handleExcel = async () => {
+        setBusy('excel');
+        try {
+            await exportAccountingExcel(getConfig());
+            toast.success('Excel (.xlsx) downloaded!');
+        } catch (err: any) {
+            toast.error('Excel export failed: ' + (err?.message || 'Error'));
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const handlePdf = async () => {
+        setBusy('pdf');
+        const tId = toast.loading('Generating PDF...');
+        try {
+            await exportAccountingPDF(getConfig());
+            toast.success('PDF downloaded!', { id: tId });
+        } catch (err: any) {
+            toast.error('PDF export failed: ' + (err?.message || 'Error'), { id: tId });
+        } finally {
+            setBusy(null);
+        }
+    };
+
+    const handlePrint = () => {
+        try {
+            printAccountingReport(getConfig());
+        } catch (err: any) {
+            toast.error('Print failed: ' + (err?.message || 'Error'));
+        }
+    };
+
+    return (
+        <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+                type="button"
+                onClick={handleExcel}
+                disabled={busy !== null}
+                className={`${pad} bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-xs transition active:scale-95 disabled:opacity-50 flex items-center gap-1 cursor-pointer`}
+                title="Download Excel (.xlsx)"
+            >
+                <span>📊</span>
+                <span>{busy === 'excel' ? 'Exporting...' : 'Excel'}</span>
+            </button>
+            <button
+                type="button"
+                onClick={handlePdf}
+                disabled={busy !== null}
+                className={`${pad} bg-rose-600 hover:bg-rose-700 text-white rounded-xl font-bold shadow-xs transition active:scale-95 disabled:opacity-50 flex items-center gap-1 cursor-pointer`}
+                title="Download PDF"
+            >
+                <span>📄</span>
+                <span>{busy === 'pdf' ? 'Creating...' : 'PDF'}</span>
+            </button>
+            <button
+                type="button"
+                onClick={handlePrint}
+                className={`${pad} bg-slate-800 hover:bg-black text-white rounded-xl font-bold shadow-xs transition active:scale-95 flex items-center gap-1 cursor-pointer`}
+                title="Print cleanly"
+            >
+                <span>🖨️</span>
+                <span>Print</span>
+            </button>
+        </div>
+    );
+};
+
 // Simple bar chart
 const BarChart = ({ data }: { data: { month: string; revenue: number; expenses: number }[] }) => {
     const max = Math.max(...data.map(d => Math.max(d.revenue, d.expenses)), 1);
@@ -82,11 +173,12 @@ const BarChart = ({ data }: { data: { month: string; revenue: number; expenses: 
 };
 
 // ─── OVERVIEW TAB ─────────────────────────────────────────────────────────────
-const OverviewTab = ({ lorryReceipts, vouchers, payments, ledgerEntries }: {
+const OverviewTab = ({ lorryReceipts, vouchers, payments, ledgerEntries, companyDetails }: {
     lorryReceipts: LorryReceipt[];
     vouchers: Voucher[];
     payments: PaymentReceipt[];
     ledgerEntries: LedgerEntry[];
+    companyDetails?: CompanyDetails;
 }) => {
     const invoicedLRs = lorryReceipts.filter(lr => lr.isInvoiceGenerated);
     const totalRevenue = invoicedLRs.reduce((s, lr) => s + (lr.freight || 0), 0);
@@ -117,8 +209,44 @@ const OverviewTab = ({ lorryReceipts, vouchers, payments, ledgerEntries }: {
         return txs.sort((a, b) => b.date.localeCompare(a.date)).slice(0, 8);
     }, [payments, expenseVouchers]);
 
+    const getOverviewExportConfig = (): AccountingReportConfig => ({
+        title: 'Accounting Financial Overview',
+        subtitle: `As of ${today()} • ${invoicedLRs.length} Invoices • ${payments.length} Receipts • ${expenseVouchers.length} Expenses`,
+        filenameBase: `Accounting_Overview_${today()}`,
+        sheetName: 'Financial Overview',
+        companyDetails,
+        summaryCards: [
+            { label: 'Total Revenue', value: fmt(totalRevenue) },
+            { label: 'Amount Received', value: fmt(totalReceived) },
+            { label: 'Outstanding', value: fmt(totalOutstanding) },
+            { label: 'Net Profit', value: fmt(netProfit) },
+        ],
+        columns: [
+            { header: 'Month', align: 'left' },
+            { header: 'Freight Revenue (₹)', align: 'right' },
+            { header: 'Expenses (₹)', align: 'right' },
+            { header: 'Net Margin (₹)', align: 'right' },
+        ],
+        rows: chartData.map(c => [c.month, c.revenue, c.expenses, c.revenue - c.expenses]),
+        totalsRow: [
+            '6-MONTH TOTAL',
+            chartData.reduce((s, c) => s + c.revenue, 0),
+            chartData.reduce((s, c) => s + c.expenses, 0),
+            chartData.reduce((s, c) => s + (c.revenue - c.expenses), 0),
+        ],
+    });
+
     return (
         <div className="space-y-6">
+            {/* Overview Export Bar */}
+            <div className="bg-white rounded-2xl border border-gray-100 shadow-xs px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                <div>
+                    <h3 className="font-black text-gray-800 text-sm">Financial Overview & Cashflow Summary</h3>
+                    <p className="text-xs text-gray-500">Export or print complete overview in Excel, PDF, or A4 Print</p>
+                </div>
+                <ExportActionBar getConfig={getOverviewExportConfig} />
+            </div>
+
             {/* Stats */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <StatCard label="Total Revenue" value={fmt(totalRevenue)} sub={`${invoicedLRs.length} invoices`} color="bg-blue-100 text-blue-600" icon="💰" />
@@ -190,13 +318,13 @@ const OverviewTab = ({ lorryReceipts, vouchers, payments, ledgerEntries }: {
 };
 
 // ─── LEDGER TAB ───────────────────────────────────────────────────────────────
-const LedgerTab = ({ 
-    lorryReceipts, 
-    ledgerEntries, 
-    payments, 
-    companyDetails, 
-    savedParties = [], 
-    onRefresh 
+const LedgerTab = ({
+    lorryReceipts,
+    ledgerEntries,
+    payments,
+    companyDetails,
+    savedParties = [],
+    onRefresh
 }: {
     lorryReceipts: LorryReceipt[];
     ledgerEntries: LedgerEntry[];
@@ -279,7 +407,7 @@ const LedgerTab = ({
         if (!selectedParty) return null;
         const matched = savedParties.find(p => p.name.trim().toLowerCase() === selectedParty.trim().toLowerCase());
         if (matched) return matched;
-        const sampleLR = lorryReceipts.find(lr => 
+        const sampleLR = lorryReceipts.find(lr =>
             lr.billingTo?.name === selectedParty || lr.consignor?.name === selectedParty || lr.consignee?.name === selectedParty
         );
         if (sampleLR) {
@@ -317,8 +445,8 @@ const LedgerTab = ({
 
         // A. Group all Invoiced LRs for this company
         const partyLRs = lorryReceipts.filter(lr =>
-            lr.billingTo?.name === selectedParty || 
-            lr.consignor?.name === selectedParty || 
+            lr.billingTo?.name === selectedParty ||
+            lr.consignor?.name === selectedParty ||
             lr.consignee?.name === selectedParty
         );
 
@@ -355,8 +483,8 @@ const LedgerTab = ({
 
             // GST on Invoice
             const explicitGst = lrs.reduce((sum, lr) => sum + (Number(lr.charges?.gstAmount) || 0), 0);
-            const isExempt = lrs.some(lr => 
-                lr.gstLiability === 'EXEMPTED' || 
+            const isExempt = lrs.some(lr =>
+                lr.gstLiability === 'EXEMPTED' ||
                 (lr.gstPaidBy || '').toLowerCase().includes('exempt')
             );
             const gstRate = isExempt ? 0 : 0.18; // standard 18% GST on transport freight invoice
@@ -364,9 +492,9 @@ const LedgerTab = ({
             const totalWithGst = Math.round(subtotal + calculatedGst);
 
             // Check if user has an override/saved edit for this invoice in ledger_entries
-            const manualOverride = ledgerEntries.find(e => 
-                e.party_name === selectedParty && 
-                e.voucher_no === billNo && 
+            const manualOverride = ledgerEntries.find(e =>
+                e.party_name === selectedParty &&
+                e.voucher_no === billNo &&
                 e.entry_type === 'invoice'
             );
 
@@ -377,8 +505,8 @@ const LedgerTab = ({
                 dbId: manualOverride?.id,
                 date: manualOverride?.date || invDate,
                 particulars: manualOverride?.description || `Freight Invoice #${billNo} (${lrs.length} LR${lrs.length > 1 ? 's' : ''}: ${lrListStr})`,
-                gstInfo: calculatedGst > 0 
-                    ? `(Subtotal ₹${subtotal.toLocaleString('en-IN')} + 18% GST ₹${calculatedGst.toLocaleString('en-IN')})` 
+                gstInfo: calculatedGst > 0
+                    ? `(Subtotal ₹${subtotal.toLocaleString('en-IN')} + 18% GST ₹${calculatedGst.toLocaleString('en-IN')})`
                     : undefined,
                 voucherNo: billNo,
                 type: 'Freight Invoice',
@@ -926,6 +1054,47 @@ const LedgerTab = ({
         }
     };
 
+    const handleExportLedgerExcel = async () => {
+        if (!selectedParty) return toast.error('Please select a party first');
+        try {
+            await exportAccountingExcel({
+                title: `Statement of Accounts — ${selectedParty}`,
+                subtitle: `${formatDisplayDate(fromDate) || 'Beginning'} to ${formatDisplayDate(toDate) || formatDisplayDate(today())}`,
+                filenameBase: `Ledger_${selectedParty.replace(/[^a-zA-Z0-9]/g, '_')}_${today()}`,
+                sheetName: 'Party Ledger',
+                companyDetails,
+                summaryCards: [
+                    { label: 'Party Name', value: selectedParty },
+                    { label: 'Invoiced Amount (Debit)', value: fmt(totalDebit) },
+                    { label: 'Amount Received (Credit)', value: fmt(totalCredit) },
+                    { label: 'Balance Due', value: fmt(closingBalance) },
+                ],
+                columns: [
+                    { header: 'Date', align: 'left' },
+                    { header: 'Transactions', align: 'left' },
+                    { header: 'Voucher / Ref No', align: 'left' },
+                    { header: 'Details', align: 'left' },
+                    { header: 'Amount (Debit ₹)', align: 'right' },
+                    { header: 'Payments (Credit ₹)', align: 'right' },
+                    { header: 'Balance (₹)', align: 'right' },
+                ],
+                rows: balance.map(t => [
+                    formatDisplayDate(t.date),
+                    t.source === 'Invoice' ? 'Invoice' : t.source === 'Payment' ? 'Payment Received' : (t.type || 'Manual Entry'),
+                    t.voucherNo || '--',
+                    t.particulars || '',
+                    t.debit > 0 ? t.debit : 0,
+                    t.credit > 0 ? t.credit : 0,
+                    t.balance,
+                ]),
+                totalsRow: ['TOTAL', '', '', `${balance.length} entries`, totalDebit, totalCredit, closingBalance],
+            });
+            toast.success('Party Ledger exported to Excel (.xlsx)!');
+        } catch (err: any) {
+            toast.error('Excel export failed: ' + (err?.message || 'Error'));
+        }
+    };
+
     // ── Direct Browser Print (matching Statement of Accounts exactly) ──
     const handlePrint = () => {
         const win = window.open('', '_blank');
@@ -1016,19 +1185,19 @@ const LedgerTab = ({
                     </thead>
                     <tbody>
                         ${balance.map(t => {
-                            const isInv = t.source === 'Invoice';
-                            const isPay = t.source === 'Payment';
-                            const txType = isInv ? 'Invoice' : isPay ? 'Payment Received' : (t.type || 'Manual Entry');
-                            let detailStr = t.particulars || '';
-                            if (isInv && t.voucherNo) {
-                                detailStr = `<strong>INV-${t.voucherNo.replace(/^INV-?/i, '')}</strong> - due on ${formatDisplayDate(t.date)}${t.particulars ? `<div style="font-size: 9.5px; color: #64748b;">${t.particulars}</div>` : ''}`;
-                            } else if (isPay && t.voucherNo && t.voucherNo !== '--') {
-                                detailStr = `<strong>${t.voucherNo}</strong>${t.particulars ? `<div style="font-size: 9.5px; color: #64748b;">${t.particulars}</div>` : ''}`;
-                            }
-                            const amtStr = t.debit > 0 ? t.debit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
-                            const payStr = t.credit > 0 ? t.credit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
-                            const balStr = (t.balance < 0 ? '-' : '') + Math.abs(t.balance).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-                            return `
+            const isInv = t.source === 'Invoice';
+            const isPay = t.source === 'Payment';
+            const txType = isInv ? 'Invoice' : isPay ? 'Payment Received' : (t.type || 'Manual Entry');
+            let detailStr = t.particulars || '';
+            if (isInv && t.voucherNo) {
+                detailStr = `<strong>INV-${t.voucherNo.replace(/^INV-?/i, '')}</strong> - due on ${formatDisplayDate(t.date)}${t.particulars ? `<div style="font-size: 9.5px; color: #64748b;">${t.particulars}</div>` : ''}`;
+            } else if (isPay && t.voucherNo && t.voucherNo !== '--') {
+                detailStr = `<strong>${t.voucherNo}</strong>${t.particulars ? `<div style="font-size: 9.5px; color: #64748b;">${t.particulars}</div>` : ''}`;
+            }
+            const amtStr = t.debit > 0 ? t.debit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
+            const payStr = t.credit > 0 ? t.credit.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '';
+            const balStr = (t.balance < 0 ? '-' : '') + Math.abs(t.balance).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+            return `
                                 <tr>
                                     <td>${formatDisplayDate(t.date)}</td>
                                     <td><strong>${txType}</strong></td>
@@ -1038,7 +1207,7 @@ const LedgerTab = ({
                                     <td class="num-col">${balStr}</td>
                                 </tr>
                             `;
-                        }).join('')}
+        }).join('')}
                     </tbody>
                     <tfoot>
                         <tr>
@@ -1083,11 +1252,10 @@ ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
                     <button
                         type="button"
                         onClick={() => setActiveLedgerView('current')}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                            activeLedgerView === 'current'
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeLedgerView === 'current'
                                 ? 'bg-white text-blue-700 shadow-sm border border-slate-200/80 scale-[1.02]'
                                 : 'text-slate-600 hover:text-slate-900'
-                        }`}
+                            }`}
                     >
                         <span>📊</span>
                         <span>Active Statement (सक्रिय लेजर)</span>
@@ -1098,17 +1266,15 @@ ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
                             setActiveLedgerView('saved');
                             loadSavedStatements();
                         }}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${
-                            activeLedgerView === 'saved'
+                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-black transition-all cursor-pointer ${activeLedgerView === 'saved'
                                 ? 'bg-white text-blue-700 shadow-sm border border-slate-200/80 scale-[1.02]'
                                 : 'text-slate-600 hover:text-slate-900'
-                        }`}
+                            }`}
                     >
                         <span>📁</span>
                         <span>Saved Ledgers (सेव किए गए लेजर)</span>
-                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                            activeLedgerView === 'saved' ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-700'
-                        }`}>
+                        <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${activeLedgerView === 'saved' ? 'bg-blue-100 text-blue-800' : 'bg-slate-200 text-slate-700'
+                            }`}>
                             {savedStatements.length}
                         </span>
                     </button>
@@ -1341,6 +1507,16 @@ ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
                                     >
                                         <span>{isSavingStatement ? '⏳' : '💾'}</span>
                                         <span>{isSavingStatement ? 'Saving...' : 'Save Ledger'}</span>
+                                    </button>
+
+                                    <button
+                                        type="button"
+                                        onClick={handleExportLedgerExcel}
+                                        className="flex items-center gap-1.5 px-3.5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white rounded-xl text-xs font-bold shadow-md transition-all active:scale-95 cursor-pointer"
+                                        title="Download Party Ledger as Excel (.xlsx)"
+                                    >
+                                        <span>📊</span>
+                                        <span>Excel</span>
                                     </button>
 
                                     <button
@@ -1833,7 +2009,7 @@ ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
 };
 
 // ─── INVOICES TAB ─────────────────────────────────────────────────────────────
-const InvoicesTab = ({ lorryReceipts, payments }: { lorryReceipts: LorryReceipt[]; payments: PaymentReceipt[] }) => {
+const InvoicesTab = ({ lorryReceipts, payments, companyDetails }: { lorryReceipts: LorryReceipt[]; payments: PaymentReceipt[]; companyDetails?: CompanyDetails }) => {
     const [filter, setFilter] = useState<'all' | 'paid' | 'unpaid' | 'partial'>('all');
     const [search, setSearch] = useState('');
 
@@ -1879,6 +2055,51 @@ const InvoicesTab = ({ lorryReceipts, payments }: { lorryReceipts: LorryReceipt[
         };
     }, [invoices]);
 
+    const getInvoicesExportConfig = (): AccountingReportConfig => {
+        const totFreight = filtered.reduce((s, i) => s + i.totalFreight, 0);
+        const totRec = filtered.reduce((s, i) => s + i.received, 0);
+        const totOut = filtered.reduce((s, i) => s + i.outstanding, 0);
+        return {
+            title: 'Invoice Register & Aging Report',
+            subtitle: `Filter: ${filter.toUpperCase()} • ${filtered.length} Invoices`,
+            filenameBase: `Invoices_Aging_${today()}`,
+            sheetName: 'Invoices & Aging',
+            companyDetails,
+            orientation: 'landscape',
+            summaryCards: [
+                { label: '0-30 Days Due', value: fmt(aging['0-30']) },
+                { label: '31-60 Days Due', value: fmt(aging['31-60']) },
+                { label: '61-90 Days Due', value: fmt(aging['61-90']) },
+                { label: '90+ Days Due', value: fmt(aging['90+']) },
+            ],
+            columns: [
+                { header: '#', align: 'center' },
+                { header: 'Invoice No', align: 'left' },
+                { header: 'Party', align: 'left' },
+                { header: 'Date', align: 'left' },
+                { header: 'Age (Days)', align: 'right' },
+                { header: 'LRs', align: 'center' },
+                { header: 'Total Freight (₹)', align: 'right' },
+                { header: 'Received (₹)', align: 'right' },
+                { header: 'Outstanding (₹)', align: 'right' },
+                { header: 'Status', align: 'center' },
+            ],
+            rows: filtered.map((inv, idx) => [
+                idx + 1,
+                inv.invoiceNo,
+                inv.party,
+                inv.date,
+                inv.daysOld,
+                inv.lrs.length,
+                inv.totalFreight,
+                inv.received,
+                inv.outstanding,
+                inv.status.toUpperCase(),
+            ]),
+            totalsRow: ['', 'TOTAL', `${filtered.length} invoices`, '', '', '', totFreight, totRec, totOut, ''],
+        };
+    };
+
     return (
         <div className="space-y-5">
             {/* Aging Summary */}
@@ -1891,17 +2112,20 @@ const InvoicesTab = ({ lorryReceipts, payments }: { lorryReceipts: LorryReceipt[
                 ))}
             </div>
 
-            {/* Filters */}
+            {/* Filters & Export Bar */}
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
-                <div className="flex flex-wrap gap-3 items-center">
-                    <input value={search} onChange={e => setSearch(e.target.value)}
-                        placeholder="Search invoice / party..." className="flex-1 min-w-40 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" />
-                    {(['all', 'unpaid', 'partial', 'paid'] as const).map(f => (
-                        <button key={f} onClick={() => setFilter(f)}
-                            className={`px-4 py-2 rounded-xl text-sm font-bold transition capitalize ${filter === f ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-                            {f}
-                        </button>
-                    ))}
+                <div className="flex flex-wrap gap-3 items-center justify-between">
+                    <div className="flex flex-wrap gap-2 items-center flex-1 min-w-[240px]">
+                        <input value={search} onChange={e => setSearch(e.target.value)}
+                            placeholder="Search invoice / party..." className="flex-1 min-w-40 border border-gray-200 rounded-xl px-3 py-2 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" />
+                        {(['all', 'unpaid', 'partial', 'paid'] as const).map(f => (
+                            <button key={f} onClick={() => setFilter(f)}
+                                className={`px-4 py-2 rounded-xl text-sm font-bold transition capitalize ${filter === f ? 'bg-blue-600 text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                                {f}
+                            </button>
+                        ))}
+                    </div>
+                    <ExportActionBar getConfig={getInvoicesExportConfig} />
                 </div>
             </div>
 
@@ -1959,9 +2183,10 @@ const InvoicesTab = ({ lorryReceipts, payments }: { lorryReceipts: LorryReceipt[
 };
 
 // ─── PAYMENTS TAB ─────────────────────────────────────────────────────────────
-const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
+const PaymentsTab = ({ payments, lorryReceipts, companyDetails, onRefresh }: {
     payments: PaymentReceipt[];
     lorryReceipts: LorryReceipt[];
+    companyDetails?: CompanyDetails;
     onRefresh: () => void;
 }) => {
     const [showForm, setShowForm] = useState(false);
@@ -1984,9 +2209,9 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
 
     const parties = useMemo(() => {
         const set = new Set<string>();
-        lorryReceipts.forEach(lr => { 
-            if (lr.billingTo?.name) set.add(lr.billingTo.name); 
-            if (lr.consignor?.name) set.add(lr.consignor.name); 
+        lorryReceipts.forEach(lr => {
+            if (lr.billingTo?.name) set.add(lr.billingTo.name);
+            if (lr.consignor?.name) set.add(lr.consignor.name);
             if (lr.consignee?.name) set.add(lr.consignee.name);
         });
         payments.forEach(p => { if (p.party_name) set.add(p.party_name); });
@@ -1996,7 +2221,7 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
     const invoiceOptions = useMemo(() => {
         if (!form.party_name) return [];
         return lorryReceipts
-            .filter(lr => lr.isInvoiceGenerated && (lr.freightBillNo || lr.invoiceNo || lr.charges?.freightBillNo) && 
+            .filter(lr => lr.isInvoiceGenerated && (lr.freightBillNo || lr.invoiceNo || lr.charges?.freightBillNo) &&
                 (lr.billingTo?.name === form.party_name || lr.consignor?.name === form.party_name || lr.consignee?.name === form.party_name)
             )
             .map(lr => (lr.freightBillNo || lr.invoiceNo || lr.charges?.freightBillNo || '').trim())
@@ -2058,29 +2283,74 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
             setEditingPaymentId(null);
             setForm(initialFormState);
             onRefresh();
-        } catch (e: any) { 
+        } catch (e: any) {
             console.error('Error saving payment receipt:', e);
-            toast.error(e.message || 'Failed to save receipt', { id: toastId }); 
-        } finally { 
-            setSaving(false); 
+            toast.error(e.message || 'Failed to save receipt', { id: toastId });
+        } finally {
+            setSaving(false);
         }
     };
 
     const handleDelete = async (id: string, rcpNo?: string) => {
         if (!confirm(`Are you sure you want to delete payment receipt "${rcpNo || id}"?`)) return;
         const toastId = toast.loading('Deleting payment receipt...');
-        try { 
-            await deletePaymentReceipt(id); 
-            toast.success('Payment receipt deleted! 🗑️', { id: toastId }); 
-            onRefresh(); 
-        } catch (e: any) { 
-            toast.error(e.message || 'Failed to delete', { id: toastId }); 
+        try {
+            await deletePaymentReceipt(id);
+            toast.success('Payment receipt deleted! 🗑️', { id: toastId });
+            onRefresh();
+        } catch (e: any) {
+            toast.error(e.message || 'Failed to delete', { id: toastId });
         }
     };
 
     const totalNetReceived = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
     const totalTdsDeducted = payments.reduce((s, p) => s + (Number(p.tds_amount) || 0), 0);
     const totalGrossSettled = payments.reduce((s, p) => s + (Number(p.total_amount) || ((Number(p.amount) || 0) + (Number(p.tds_amount) || 0))), 0);
+
+    const getPaymentsExportConfig = (): AccountingReportConfig => ({
+        title: 'Payment Receipts Register',
+        subtitle: `Total ${payments.length} Receipts • Generated ${today()}`,
+        filenameBase: `Payment_Receipts_${today()}`,
+        sheetName: 'Payments Register',
+        companyDetails,
+        orientation: 'landscape',
+        summaryCards: [
+            { label: 'Net Received', value: fmt(totalNetReceived) },
+            { label: 'TDS Deducted', value: fmt(totalTdsDeducted) },
+            { label: 'Total Gross Settled', value: fmt(totalGrossSettled) },
+            { label: 'Receipts Count', value: String(payments.length) },
+        ],
+        columns: [
+            { header: '#', align: 'center' },
+            { header: 'Date', align: 'left' },
+            { header: 'Receipt No', align: 'left' },
+            { header: 'Party Name', align: 'left' },
+            { header: 'Net Amount (₹)', align: 'right' },
+            { header: 'TDS (₹)', align: 'right' },
+            { header: 'Total Settled (₹)', align: 'right' },
+            { header: 'Mode', align: 'center' },
+            { header: 'Linked Invoices', align: 'left' },
+            { header: 'Notes', align: 'left' },
+        ],
+        rows: payments.map((p, idx) => {
+            const netAmt = Number(p.amount) || 0;
+            const tdsAmt = Number(p.tds_amount) || 0;
+            const totAmt = Number(p.total_amount) || (netAmt + tdsAmt);
+            return [
+                idx + 1,
+                p.date,
+                p.receipt_no || '--',
+                p.party_name || '--',
+                netAmt,
+                tdsAmt,
+                totAmt,
+                p.payment_mode || '--',
+                (p.invoice_nos || []).join(', ') || '--',
+                p.notes || '--',
+            ];
+        }),
+        totalsRow: ['', 'TOTAL', `${payments.length} receipts`, '', totalNetReceived, totalTdsDeducted, totalGrossSettled, '', '', ''],
+    });
 
     return (
         <div className="space-y-5 animate-fadeIn">
@@ -2105,13 +2375,16 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                     </div>
                 </div>
 
-                <button 
-                    onClick={handleOpenCreate} 
-                    className="flex items-center gap-1.5 px-5 py-3 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap"
-                >
-                    <span className="text-lg leading-none">+</span>
-                    <span>Record Payment</span>
-                </button>
+                <div className="flex items-center gap-2 flex-wrap">
+                    <ExportActionBar getConfig={getPaymentsExportConfig} />
+                    <button
+                        onClick={handleOpenCreate}
+                        className="flex items-center gap-1.5 px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl font-bold shadow-md transition-all active:scale-95 cursor-pointer whitespace-nowrap text-xs sm:text-sm"
+                    >
+                        <span className="text-lg leading-none">+</span>
+                        <span>Record Payment</span>
+                    </button>
+                </div>
             </div>
 
             {/* Payment Entry / Edit Form */}
@@ -2134,30 +2407,30 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                         {/* Date */}
                         <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">Payment Date *</label>
-                            <input 
-                                type="date" 
-                                value={form.date} 
-                                onChange={e => setForm(f => ({ ...f, date: e.target.value }))} 
-                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:border-emerald-600 shadow-xs" 
+                            <input
+                                type="date"
+                                value={form.date}
+                                onChange={e => setForm(f => ({ ...f, date: e.target.value }))}
+                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:border-emerald-600 shadow-xs"
                             />
                         </div>
 
                         {/* Receipt No */}
                         <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">Receipt / Ref No *</label>
-                            <input 
-                                value={form.receipt_no} 
-                                onChange={e => setForm(f => ({ ...f, receipt_no: e.target.value }))} 
-                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-mono font-bold focus:outline-none focus:border-emerald-600 shadow-xs" 
+                            <input
+                                value={form.receipt_no}
+                                onChange={e => setForm(f => ({ ...f, receipt_no: e.target.value }))}
+                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-mono font-bold focus:outline-none focus:border-emerald-600 shadow-xs"
                             />
                         </div>
 
                         {/* Payment Mode */}
                         <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">Payment Mode *</label>
-                            <select 
-                                value={form.payment_mode} 
-                                onChange={e => setForm(f => ({ ...f, payment_mode: e.target.value as any }))} 
+                            <select
+                                value={form.payment_mode}
+                                onChange={e => setForm(f => ({ ...f, payment_mode: e.target.value as any }))}
                                 className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-800 focus:outline-none focus:border-emerald-600 shadow-xs"
                             >
                                 {['Bank Transfer', 'NEFT', 'RTGS', 'UPI', 'Cheque', 'Cash'].map(m => (
@@ -2169,12 +2442,12 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                         {/* Party Name */}
                         <div>
                             <label className="block text-xs font-bold text-slate-700 mb-1">Party / Company Name *</label>
-                            <input 
-                                value={form.party_name} 
-                                onChange={e => setForm(f => ({ ...f, party_name: e.target.value }))} 
+                            <input
+                                value={form.party_name}
+                                onChange={e => setForm(f => ({ ...f, party_name: e.target.value }))}
                                 list="pay-party-list"
-                                placeholder="Choose or type party" 
-                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs" 
+                                placeholder="Choose or type party"
+                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-bold text-slate-900 focus:outline-none focus:border-emerald-600 shadow-xs"
                             />
                             <datalist id="pay-party-list">{parties.map(p => <option key={p} value={p} />)}</datalist>
                         </div>
@@ -2184,14 +2457,14 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                             <label className="block text-xs font-bold text-slate-700 mb-1">
                                 Net Received Amount (₹) *
                             </label>
-                            <input 
-                                type="number" 
+                            <input
+                                type="number"
                                 min="0"
                                 step="any"
-                                value={form.amount || ''} 
+                                value={form.amount || ''}
                                 onChange={e => setForm(f => ({ ...f, amount: +e.target.value }))}
-                                placeholder="e.g. 5000" 
-                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-mono font-bold text-emerald-800 focus:outline-none focus:border-emerald-600 shadow-xs" 
+                                placeholder="e.g. 5000"
+                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-mono font-bold text-emerald-800 focus:outline-none focus:border-emerald-600 shadow-xs"
                             />
                         </div>
 
@@ -2201,14 +2474,14 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                                 <span>TDS Deducted (₹)</span>
                                 <span className="text-[10px] text-amber-600 font-semibold">(Tax Deducted at Source)</span>
                             </label>
-                            <input 
-                                type="number" 
+                            <input
+                                type="number"
                                 min="0"
                                 step="any"
-                                value={form.tds_amount || ''} 
+                                value={form.tds_amount || ''}
                                 onChange={e => setForm(f => ({ ...f, tds_amount: +e.target.value }))}
-                                placeholder="e.g. 1000" 
-                                className="w-full border border-amber-300 bg-white rounded-xl px-3 py-2 text-xs font-mono font-bold text-amber-700 focus:outline-none focus:border-amber-600 shadow-xs" 
+                                placeholder="e.g. 1000"
+                                className="w-full border border-amber-300 bg-white rounded-xl px-3 py-2 text-xs font-mono font-bold text-amber-700 focus:outline-none focus:border-amber-600 shadow-xs"
                             />
                         </div>
 
@@ -2233,9 +2506,9 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                                 <span>Link Invoices (Optional)</span>
                                 <span className="text-[10px] text-slate-400">Hold Ctrl / Cmd to select multiple</span>
                             </label>
-                            <select 
-                                multiple 
-                                value={form.invoice_nos || []} 
+                            <select
+                                multiple
+                                value={form.invoice_nos || []}
                                 onChange={e => setForm(f => ({ ...f, invoice_nos: Array.from(e.target.selectedOptions, (o: HTMLOptionElement) => o.value) }))}
                                 className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-medium h-20 shadow-xs"
                             >
@@ -2248,28 +2521,28 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                         {/* Notes */}
                         <div className="col-span-1">
                             <label className="block text-xs font-bold text-slate-700 mb-1">Notes / Remarks</label>
-                            <textarea 
+                            <textarea
                                 rows={3}
-                                value={form.notes || ''} 
+                                value={form.notes || ''}
                                 onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-                                placeholder="Bank UTR, Cheque No, TDS details, etc." 
-                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:border-emerald-600 shadow-xs" 
+                                placeholder="Bank UTR, Cheque No, TDS details, etc."
+                                className="w-full border border-slate-300 bg-white rounded-xl px-3 py-2 text-xs font-medium focus:outline-none focus:border-emerald-600 shadow-xs"
                             />
                         </div>
                     </div>
 
                     <div className="flex gap-2.5 justify-end mt-4 pt-3 border-t border-emerald-200">
-                        <button 
-                            type="button" 
-                            onClick={() => { setShowForm(false); setEditingPaymentId(null); }} 
+                        <button
+                            type="button"
+                            onClick={() => { setShowForm(false); setEditingPaymentId(null); }}
                             className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-100 transition-colors"
                         >
                             Cancel
                         </button>
-                        <button 
-                            type="button" 
-                            onClick={handleSave} 
-                            disabled={saving} 
+                        <button
+                            type="button"
+                            onClick={handleSave}
+                            disabled={saving}
                             className="px-6 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-black shadow-md transition-all active:scale-95 disabled:opacity-60 cursor-pointer"
                         >
                             {saving ? 'Saving...' : editingPaymentId ? 'Update Payment Receipt' : 'Save Payment Receipt'}
@@ -2364,18 +2637,32 @@ const PaymentsTab = ({ payments, lorryReceipts, onRefresh }: {
                                             {p.notes || '--'}
                                         </td>
 
-                                        {/* Actions: Edit & Delete */}
+                                        {/* Actions: Print, PDF, Edit & Delete */}
                                         <td className="px-3 py-2.5 text-center whitespace-nowrap">
-                                            <div className="flex items-center justify-center gap-1.5">
-                                                <button 
-                                                    onClick={() => handleOpenEdit(p)} 
+                                            <div className="flex items-center justify-center gap-1">
+                                                <button
+                                                    onClick={() => printAccountingReport(buildPaymentReceiptConfig(p, companyDetails))}
+                                                    className="p-1.5 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition-colors cursor-pointer"
+                                                    title="Print this payment receipt voucher"
+                                                >
+                                                    🖨️
+                                                </button>
+                                                <button
+                                                    onClick={() => exportAccountingPDF(buildPaymentReceiptConfig(p, companyDetails)).then(() => toast.success('Receipt PDF downloaded!')).catch(e => toast.error(e?.message || 'PDF failed'))}
+                                                    className="p-1.5 text-rose-600 hover:text-rose-800 hover:bg-rose-50 rounded-lg transition-colors cursor-pointer"
+                                                    title="Download receipt voucher PDF"
+                                                >
+                                                    📄
+                                                </button>
+                                                <button
+                                                    onClick={() => handleOpenEdit(p)}
                                                     className="p-1.5 text-blue-600 hover:text-blue-800 hover:bg-blue-100 rounded-lg transition-colors cursor-pointer"
                                                     title="Edit this payment receipt"
                                                 >
                                                     ✏️
                                                 </button>
-                                                <button 
-                                                    onClick={() => handleDelete(p.id!, p.receipt_no)} 
+                                                <button
+                                                    onClick={() => handleDelete(p.id!, p.receipt_no)}
                                                     className="p-1.5 text-red-500 hover:text-red-700 hover:bg-red-100 rounded-lg transition-colors cursor-pointer"
                                                     title="Delete this payment receipt"
                                                 >
@@ -2421,37 +2708,38 @@ interface TruckExpenseEntry {
 }
 
 const TRUCK_EXPENSE_CATEGORIES = [
-    { key: 'Fuel',          icon: '⛽', label: 'Fuel' },
-    { key: 'Toll',          icon: '🛣️', label: 'Toll' },
-    { key: 'Driver Payment',icon: '👨‍✈️', label: 'Driver Payment' },
-    { key: 'Driver Advance',icon: '💵', label: 'Driver Advance' },
-    { key: 'Hamali',        icon: '🏋️', label: 'Hamali / Loading' },
-    { key: 'Maintenance',   icon: '🔧', label: 'Maintenance / Repair' },
-    { key: 'Tyre',          icon: '🔄', label: 'Tyre / Puncture' },
-    { key: 'Police / RTO',  icon: '🚔', label: 'Police / RTO' },
-    { key: 'Cleaning',      icon: '🧹', label: 'Cleaning / Dhulai' },
-    { key: 'Commission',    icon: '🤝', label: 'Commission' },
-    { key: 'Extra',         icon: '➕', label: 'Extra / Misc' },
+    { key: 'Fuel', icon: '⛽', label: 'Fuel' },
+    { key: 'Toll', icon: '🛣️', label: 'Toll' },
+    { key: 'Driver Payment', icon: '👨‍✈️', label: 'Driver Payment' },
+    { key: 'Driver Advance', icon: '💵', label: 'Driver Advance' },
+    { key: 'Hamali', icon: '🏋️', label: 'Hamali / Loading' },
+    { key: 'Maintenance', icon: '🔧', label: 'Maintenance / Repair' },
+    { key: 'Tyre', icon: '🔄', label: 'Tyre / Puncture' },
+    { key: 'Police / RTO', icon: '🚔', label: 'Police / RTO' },
+    { key: 'Cleaning', icon: '🧹', label: 'Cleaning / Dhulai' },
+    { key: 'Commission', icon: '🤝', label: 'Commission' },
+    { key: 'Extra', icon: '➕', label: 'Extra / Misc' },
 ];
 
 // ─── EXPENSES TAB ─────────────────────────────────────────────────────────────
-const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
+const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, companyDetails, onRefresh }: {
     vouchers: Voucher[];
     lorryReceipts: LorryReceipt[];
     savedTrucks?: SavedTruck[];
+    companyDetails?: CompanyDetails;
     onRefresh: () => void;
 }) => {
     // ── Truck Expense Form state ────────────────────────────────────────────────
-    const [showTruckForm, setShowTruckForm]   = useState(false);
-    const [showGenForm,   setShowGenForm]     = useState(false);
-    const [selectedTruck, setSelectedTruck]   = useState('');
-    const [selectedLR,    setSelectedLR]      = useState('');
-    const [expDate,       setExpDate]         = useState(today());
-    const [payMode,       setPayMode]         = useState('Cash');
-    const [expenses,      setExpenses]        = useState<TruckExpenseEntry[]>(
+    const [showTruckForm, setShowTruckForm] = useState(false);
+    const [showGenForm, setShowGenForm] = useState(false);
+    const [selectedTruck, setSelectedTruck] = useState('');
+    const [selectedLR, setSelectedLR] = useState('');
+    const [expDate, setExpDate] = useState(today());
+    const [payMode, setPayMode] = useState('Cash');
+    const [expenses, setExpenses] = useState<TruckExpenseEntry[]>(
         TRUCK_EXPENSE_CATEGORIES.map(c => ({ category: c.key, amount: 0, note: '' }))
     );
-    const [saving,        setSaving]          = useState(false);
+    const [saving, setSaving] = useState(false);
 
     // ── Live Fuel Price & Auto-Calculator State ─────────────────────────────────
     const [fuelPrices, setFuelPrices] = useState<FuelPriceResponse | null>(null);
@@ -2536,7 +2824,7 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
     // ── Helper: Check if Fuel expense is already logged for an LR ───────────────
     const isLRFuelLogged = useCallback((lrNo: string) => {
         if (!lrNo) return false;
-        return vouchers.some(v => 
+        return vouchers.some(v =>
             (v.voucher_no?.includes(lrNo) || v.description?.includes(lrNo) || v.description?.includes(`LR# ${lrNo}`)) &&
             /fuel|diesel|cng|petrol/i.test(v.description || '')
         );
@@ -2605,7 +2893,7 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                 setFuelCalcMode('distance');
 
                 if (fuelPrices?.diesel) {
-                    const match = fuelPrices.diesel.find(d => 
+                    const match = fuelPrices.diesel.find(d =>
                         (lr.fromPlace && (lr.fromPlace.toLowerCase().includes(d.city.toLowerCase()) || d.city.toLowerCase().includes(lr.fromPlace.toLowerCase()))) ||
                         (lr.toPlace && (lr.toPlace.toLowerCase().includes(d.city.toLowerCase()) || d.city.toLowerCase().includes(lr.toPlace.toLowerCase())))
                     );
@@ -2820,7 +3108,7 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                 .filter(lr => lr.truckNo?.trim().toUpperCase() === selectedTruck)
                 .sort((a, b) => b.date.localeCompare(a.date))
             : [],
-    [selectedTruck, lorryReceipts]);
+        [selectedTruck, lorryReceipts]);
 
     const filtered = filterCat === 'All'
         ? expenseList
@@ -2828,14 +3116,162 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
             v.description?.toLowerCase().includes(filterCat.toLowerCase()) ||
             v.party_name?.toLowerCase().includes(filterCat.toLowerCase()));
 
-    const totalExpAll      = expenseList.reduce((s, v) => s + v.amount, 0);
+    const totalExpAll = expenseList.reduce((s, v) => s + v.amount, 0);
     const totalExpFiltered = filtered.reduce((s, v) => s + v.amount, 0);
-    const truckExpTotal    = expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
+    const truckExpTotal = expenses.reduce((s, e) => s + (Number(e.amount) || 0), 0);
 
     const breakdown = GEN_CATEGORIES.slice(1).map(cat => ({
         cat,
         total: expenseList.filter(v => v.description?.toLowerCase().includes(cat.toLowerCase())).reduce((s, v) => s + v.amount, 0)
     })).filter(b => b.total > 0);
+
+    // Build Excel / PDF / Print config for Expense Register
+    const getExpensesExportConfig = (): AccountingReportConfig => {
+        const rows = filtered.map((v, i) => {
+            const truckMatch = v.description?.match(/\[Truck:\s*([^\]]+)\]/);
+            const truckNo = truckMatch ? truckMatch[1] : (v.party_name && /^[A-Z]{2}\s*\d/.test(v.party_name) ? v.party_name : 'General');
+            const cleanDesc = v.description
+                ?.replace(/\[Truck:[^\]]+\]\s*/, '')
+                ?.trim() || 'Expense';
+            const vendor = (truckNo !== 'General' && v.party_name === truckNo) ? '--' : (v.party_name || '--');
+            return [
+                i + 1,
+                v.date,
+                v.voucher_no || '--',
+                truckNo,
+                cleanDesc,
+                vendor,
+                v.payment_mode || 'Cash',
+                Number(v.amount) || 0,
+            ];
+        });
+        return {
+            title: `Expense Register (${filterCat})`,
+            subtitle: `${filtered.length} Entries • Total: ${fmt(totalExpFiltered)}`,
+            filenameBase: `Expense_Register_${today()}`,
+            sheetName: 'Expenses',
+            companyDetails,
+            orientation: 'landscape',
+            summaryCards: [
+                { label: 'Total Filtered Expenses', value: fmt(totalExpFiltered) },
+                { label: 'Total All Expenses', value: fmt(totalExpAll) },
+                { label: 'Entries Count', value: String(filtered.length) },
+                { label: 'Filter Category', value: filterCat },
+            ],
+            columns: [
+                { header: '#', align: 'center' },
+                { header: 'Date', align: 'left' },
+                { header: 'Voucher No', align: 'left' },
+                { header: 'Truck / Type', align: 'left' },
+                { header: 'Description', align: 'left' },
+                { header: 'Vendor / Paid To', align: 'left' },
+                { header: 'Mode', align: 'center' },
+                { header: 'Amount (₹)', align: 'right' },
+            ],
+            rows,
+            totalsRow: ['', 'TOTAL', `${filtered.length} entries`, '', '', '', '', totalExpFiltered],
+        };
+    };
+
+    // Build Excel / PDF / Print config for Auto LR Petrol Expense Tracker Modal
+    const getPetrolExportConfig = (): AccountingReportConfig => {
+        if (petrolViewTab === 'truck') {
+            const rows = truckPetrolSummary
+                .filter(t => !autoLRSearch || t.truckNo.toLowerCase().includes(autoLRSearch.toLowerCase()))
+                .map((t, idx) => [
+                    idx + 1,
+                    t.truckNo,
+                    t.trips,
+                    t.totalKm,
+                    t.litres,
+                    t.cost,
+                    t.trips > 0 ? Math.round(t.cost / t.trips) : 0,
+                ]);
+            return {
+                title: 'Live Petrol Expense Summary (Per Truck)',
+                subtitle: `Mileage: ${petrolMileageInput} km/L • Fuel Rate: ₹${petrolRateInput}/L`,
+                filenameBase: `Petrol_Expense_Per_Truck_${today()}`,
+                sheetName: 'Truck Petrol',
+                companyDetails,
+                orientation: 'landscape',
+                columns: [
+                    { header: '#', align: 'center' },
+                    { header: 'Truck Number', align: 'left' },
+                    { header: 'Trips (LRs)', align: 'center' },
+                    { header: 'Total Distance (KM)', align: 'right' },
+                    { header: 'Petrol (Litres)', align: 'right' },
+                    { header: 'Petrol Cost (₹)', align: 'right' },
+                    { header: 'Avg Cost / Trip (₹)', align: 'right' },
+                ],
+                rows,
+                totalsRow: [
+                    '',
+                    'TOTAL',
+                    rows.reduce((s, r) => s + Number(r[2]), 0),
+                    rows.reduce((s, r) => s + Number(r[3]), 0),
+                    Math.round(rows.reduce((s, r) => s + Number(r[4]), 0) * 10) / 10,
+                    rows.reduce((s, r) => s + Number(r[5]), 0),
+                    '',
+                ],
+            };
+        }
+
+        const lrRows = lorryReceipts
+            .filter(lr => {
+                if (!autoLRSearch) return true;
+                const q = autoLRSearch.toLowerCase();
+                return (
+                    (lr.lrNo && lr.lrNo.toLowerCase().includes(q)) ||
+                    (lr.truckNo && lr.truckNo.toLowerCase().includes(q)) ||
+                    (lr.fromPlace && lr.fromPlace.toLowerCase().includes(q)) ||
+                    (lr.toPlace && lr.toPlace.toLowerCase().includes(q))
+                );
+            })
+            .map((lr, idx) => {
+                const dist = lr.distanceKm && lr.distanceKm > 0 ? lr.distanceKm : getResolvedDistance(lr.fromPlace, lr.toPlace).distanceKm;
+                const litres = Math.round((dist / (petrolMileageInput || 6.0)) * 10) / 10;
+                const cost = Math.round(litres * (petrolRateInput || 94.77));
+                return [
+                    idx + 1,
+                    `LR #${lr.lrNo}`,
+                    lr.date || '--',
+                    lr.truckNo || 'Unassigned',
+                    `${lr.fromPlace || 'Origin'} -> ${lr.toPlace || 'Dest'}`,
+                    dist,
+                    litres,
+                    cost,
+                ];
+            });
+        return {
+            title: 'Live Petrol Expense Report (Per LR)',
+            subtitle: `Mileage: ${petrolMileageInput} km/L • Fuel Rate: ₹${petrolRateInput}/L`,
+            filenameBase: `Petrol_Expense_Per_LR_${today()}`,
+            sheetName: 'LR Petrol',
+            companyDetails,
+            orientation: 'landscape',
+            columns: [
+                { header: '#', align: 'center' },
+                { header: 'LR No', align: 'left' },
+                { header: 'Date', align: 'left' },
+                { header: 'Truck No', align: 'left' },
+                { header: 'Route', align: 'left' },
+                { header: 'Distance (KM)', align: 'right' },
+                { header: 'Petrol (L)', align: 'right' },
+                { header: 'Expense (₹)', align: 'right' },
+            ],
+            rows: lrRows,
+            totalsRow: [
+                '',
+                'TOTAL',
+                `${lrRows.length} LRs`,
+                '',
+                '',
+                lrRows.reduce((s, r) => s + Number(r[5]), 0),
+                Math.round(lrRows.reduce((s, r) => s + Number(r[6]), 0) * 10) / 10,
+                lrRows.reduce((s, r) => s + Number(r[7]), 0),
+            ],
+        };
+    };
 
     // Expenses grouped by truck
     const byTruck = useMemo(() => {
@@ -2845,7 +3281,7 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
             const key = match ? match[1] : (v.party_name && (v.party_name.startsWith('HR') || v.party_name.startsWith('DL') || v.party_name.match(/^[A-Z]{2}\s*\d/)) ? v.party_name : '(General)');
             if (!map[key]) map[key] = { amount: 0, count: 0 };
             map[key].amount += v.amount;
-            map[key].count  += 1;
+            map[key].count += 1;
         });
         return Object.entries(map).sort((a, b) => b[1].amount - a[1].amount);
     }, [expenseList]);
@@ -2864,12 +3300,12 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
             const lrTag = lr ? ` | LR# ${lr.lrNo} (${lr.fromPlace}→${lr.toPlace})` : '';
             await Promise.all(active.map((e, i) =>
                 addVoucher({
-                    date:         expDate,
-                    voucher_no:   `TRK-${selectedTruck}-${Date.now().toString().slice(-5)}-${i}`,
-                    description:  `[Truck: ${selectedTruck}] ${e.category}${lrTag}${e.note ? ' | ' + e.note : ''}`,
-                    amount:       Number(e.amount),
+                    date: expDate,
+                    voucher_no: `TRK-${selectedTruck}-${Date.now().toString().slice(-5)}-${i}`,
+                    description: `[Truck: ${selectedTruck}] ${e.category}${lrTag}${e.note ? ' | ' + e.note : ''}`,
+                    amount: Number(e.amount),
                     payment_mode: payMode,
-                    party_name:   selectedTruck,
+                    party_name: selectedTruck,
                 })
             ));
             toast.success(`${active.length} expense(s) saved for ${selectedTruck} ✅`);
@@ -2938,11 +3374,10 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                                     key={ft}
                                     type="button"
                                     onClick={() => setSelectedFuelType(ft)}
-                                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 ${
-                                        selectedFuelType === ft
+                                    className={`px-2.5 py-1 rounded-lg transition cursor-pointer flex items-center gap-1 ${selectedFuelType === ft
                                             ? 'bg-white text-orange-900 font-black shadow-xs'
                                             : 'text-white/80 hover:text-white'
-                                    }`}
+                                        }`}
                                 >
                                     <span>{ft === 'CNG' ? '🌿' : '⛽'}</span>
                                     <span>{ft}</span>
@@ -3020,6 +3455,8 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                         <span>⛽</span>
                         <span>+ Quick Fuel</span>
                     </button>
+                    <ExportActionBar getConfig={getExpensesExportConfig} />
+
                     <button onClick={() => { setShowTruckForm(v => !v); setShowGenForm(false); }}
                         className="px-4 py-2.5 bg-orange-600 text-white rounded-xl font-bold shadow hover:bg-orange-700 transition flex items-center gap-2">
                         🚛 Truck Expense
@@ -3133,7 +3570,7 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                                     <div className="flex items-center gap-2 mb-2 flex-wrap">
                                         <span className="text-base">{cat.icon}</span>
                                         <span className="text-sm font-bold text-gray-700">{cat.label}</span>
-                                        
+
                                         {/* Smart Live Diesel calculator toggle for Fuel */}
                                         {cat.key === 'Fuel' && (
                                             <button
@@ -3401,7 +3838,7 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                                         setQuickDistanceKm(distRes.distanceKm);
                                         setQuickMode('distance');
                                         if (lr.fromPlace) {
-                                            const match = getAvailableFuelLocations(fuelPrices).find(c => 
+                                            const match = getAvailableFuelLocations(fuelPrices).find(c =>
                                                 c.toLowerCase().includes(lr.fromPlace.toLowerCase()) || lr.fromPlace.toLowerCase().includes(c.toLowerCase())
                                             );
                                             if (match) setQuickCity(match);
@@ -3650,22 +4087,20 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                                 <button
                                     type="button"
                                     onClick={() => setPetrolViewTab('truck')}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer flex items-center gap-1.5 ${
-                                        petrolViewTab === 'truck'
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer flex items-center gap-1.5 ${petrolViewTab === 'truck'
                                             ? 'bg-amber-600 text-white shadow-xs'
                                             : 'text-slate-700 hover:bg-amber-100'
-                                    }`}
+                                        }`}
                                 >
                                     <span>🚛 By Truck ({truckPetrolSummary.length})</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setPetrolViewTab('lr')}
-                                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer flex items-center gap-1.5 ${
-                                        petrolViewTab === 'lr'
+                                    className={`px-3 py-1.5 rounded-lg text-xs font-black transition cursor-pointer flex items-center gap-1.5 ${petrolViewTab === 'lr'
                                             ? 'bg-amber-600 text-white shadow-xs'
                                             : 'text-slate-700 hover:bg-amber-100'
-                                    }`}
+                                        }`}
                                 >
                                     <span>📋 By LR ({lorryReceipts.length})</span>
                                 </button>
@@ -3821,15 +4256,8 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                                 <span className="text-emerald-600 font-bold">🛡️ Ledger Safe:</span>
                                 <span>Ledger me koi entry nahi jaati. Yeh pure calculation & tracking report hai.</span>
                             </div>
-                            <div className="flex items-center gap-2">
-                                <button
-                                    type="button"
-                                    onClick={() => window.print()}
-                                    className="px-4 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-700 hover:bg-slate-50 cursor-pointer flex items-center gap-1"
-                                >
-                                    <span>🖨️</span>
-                                    <span>Print / Export</span>
-                                </button>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <ExportActionBar getConfig={getPetrolExportConfig} compact />
                                 <button
                                     type="button"
                                     onClick={() => setShowAutoLRFuelModal(false)}
@@ -3880,9 +4308,8 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                             </div>
 
                             {apiTestStatus?.checked && (
-                                <div className={`p-3 rounded-xl text-xs font-bold border ${
-                                    apiTestStatus.success ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'
-                                }`}>
+                                <div className={`p-3 rounded-xl text-xs font-bold border ${apiTestStatus.success ? 'bg-emerald-50 text-emerald-800 border-emerald-200' : 'bg-rose-50 text-rose-800 border-rose-200'
+                                    }`}>
                                     {apiTestStatus.success ? '✅ ' : '❌ '}
                                     {apiTestStatus.message}
                                 </div>
@@ -4044,25 +4471,43 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                                         <td className="px-4 py-3"><Badge color="bg-gray-100 text-gray-600">{v.payment_mode}</Badge></td>
                                         <td className="px-4 py-3 font-black text-red-600 whitespace-nowrap">{fmt(v.amount)}</td>
                                         <td className="px-4 py-3 text-right whitespace-nowrap">
-                                            {v.id && (
+                                            <div className="inline-flex items-center gap-1">
                                                 <button
-                                                    onClick={async () => {
-                                                        if (window.confirm(`Kya aap ye expense (${cleanDesc} - ${fmt(v.amount)}) delete karna chahte hain?`)) {
-                                                            try {
-                                                                await deleteVoucher(v.id!);
-                                                                toast.success('Expense deleted ✅');
-                                                                onRefresh();
-                                                            } catch (err: any) {
-                                                                toast.error('Delete failed: ' + err.message);
-                                                            }
-                                                        }
-                                                    }}
-                                                    className="text-gray-400 hover:text-red-600 p-1 rounded transition text-xs font-semibold"
-                                                    title="Delete expense"
+                                                    type="button"
+                                                    onClick={() => printAccountingReport(buildExpenseVoucherConfig(v, companyDetails))}
+                                                    className="text-slate-500 hover:text-slate-900 p-1 rounded transition text-xs font-semibold cursor-pointer"
+                                                    title="Print expense voucher"
                                                 >
-                                                    🗑️
+                                                    🖨️
                                                 </button>
-                                            )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => exportAccountingPDF(buildExpenseVoucherConfig(v, companyDetails)).then(() => toast.success('Voucher PDF downloaded!')).catch(e => toast.error(e?.message || 'PDF failed'))}
+                                                    className="text-rose-500 hover:text-rose-700 p-1 rounded transition text-xs font-semibold cursor-pointer"
+                                                    title="Download voucher PDF"
+                                                >
+                                                    📄
+                                                </button>
+                                                {v.id && (
+                                                    <button
+                                                        onClick={async () => {
+                                                            if (window.confirm(`Kya aap ye expense (${cleanDesc} - ${fmt(v.amount)}) delete karna chahte hain?`)) {
+                                                                try {
+                                                                    await deleteVoucher(v.id!);
+                                                                    toast.success('Expense deleted ✅');
+                                                                    onRefresh();
+                                                                } catch (err: any) {
+                                                                    toast.error('Delete failed: ' + err.message);
+                                                                }
+                                                            }
+                                                        }}
+                                                        className="text-gray-400 hover:text-red-600 p-1 rounded transition text-xs font-semibold cursor-pointer"
+                                                        title="Delete expense"
+                                                    >
+                                                        🗑️
+                                                    </button>
+                                                )}
+                                            </div>
                                         </td>
                                     </tr>
                                 );
@@ -4071,7 +4516,7 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
                         {filtered.length > 0 && (
                             <tfoot>
                                 <tr className="bg-gray-50 border-t-2 border-gray-200">
-                                    <td colSpan={5} className="px-4 py-3 font-black text-gray-700">TOTAL ({filtered.length} entries)</td>
+                                    <td colSpan={6} className="px-4 py-3 font-black text-gray-700">TOTAL ({filtered.length} entries)</td>
                                     <td className="px-4 py-3 font-black text-red-700">{fmt(totalExpFiltered)}</td>
                                     <td></td>
                                 </tr>
@@ -4085,10 +4530,11 @@ const ExpensesTab = ({ vouchers, lorryReceipts, savedTrucks, onRefresh }: {
 };
 
 // ─── REPORTS TAB ──────────────────────────────────────────────────────────────
-const ReportsTab = ({ lorryReceipts, vouchers, payments }: {
+const ReportsTab = ({ lorryReceipts, vouchers, payments, companyDetails }: {
     lorryReceipts: LorryReceipt[];
     vouchers: Voucher[];
     payments: PaymentReceipt[];
+    companyDetails?: CompanyDetails;
 }) => {
     const [reportType, setReportType] = useState<'pl' | 'daybook' | 'outstanding' | 'gst' | 'trial'>('pl');
     const [fromDate, setFromDate] = useState(() => {
@@ -4144,37 +4590,168 @@ const ReportsTab = ({ lorryReceipts, vouchers, payments }: {
         return entries.sort((a, b) => a.date.localeCompare(b.date));
     }, [filteredLRs, filteredVouchers, filteredPayments]);
 
-    const handlePrint = () => {
-        window.print();
+    const getReportExportConfig = (): AccountingReportConfig => {
+        const periodSub = `Period: ${fromDate} to ${toDate}`;
+        if (reportType === 'pl') {
+            return {
+                title: 'Profit & Loss Statement',
+                subtitle: `${periodSub} • ${filteredLRs.length} Invoices • ${filteredVouchers.length} Expense Vouchers`,
+                filenameBase: `Profit_And_Loss_${fromDate}_to_${toDate}`,
+                sheetName: 'Profit & Loss',
+                companyDetails,
+                orientation: 'portrait',
+                summaryCards: [
+                    { label: 'Gross Revenue', value: fmt(totalRevenue) },
+                    { label: 'Total Expenses', value: fmt(totalExpenses) },
+                    { label: netProfit >= 0 ? 'Net Profit' : 'Net Loss', value: fmt(Math.abs(netProfit)) },
+                    { label: 'Cash Received', value: fmt(received) },
+                ],
+                columns: [
+                    { header: 'Category / Particulars', align: 'left' },
+                    { header: 'Type', align: 'center' },
+                    { header: 'Amount (₹)', align: 'right' },
+                ],
+                rows: [
+                    [`Freight Revenue (${filteredLRs.length} Invoiced LRs)`, 'INCOME', totalRevenue],
+                    ...filteredVouchers.map(v => [`${v.date} - ${v.description}${v.party_name ? ` (${v.party_name})` : ''}`, 'EXPENSE', v.amount]),
+                ],
+                totalsRow: [netProfit >= 0 ? 'NET PROFIT' : 'NET LOSS', '', netProfit],
+            };
+        }
+        if (reportType === 'daybook') {
+            const totDeb = dayBook.reduce((s, e) => s + e.debit, 0);
+            const totCred = dayBook.reduce((s, e) => s + e.credit, 0);
+            return {
+                title: 'Day Book Report',
+                subtitle: `${periodSub} • ${dayBook.length} Transactions`,
+                filenameBase: `Day_Book_${fromDate}_to_${toDate}`,
+                sheetName: 'Day Book',
+                companyDetails,
+                orientation: 'landscape',
+                columns: [
+                    { header: '#', align: 'center' },
+                    { header: 'Date', align: 'left' },
+                    { header: 'Type', align: 'center' },
+                    { header: 'Description', align: 'left' },
+                    { header: 'Debit (₹)', align: 'right' },
+                    { header: 'Credit (₹)', align: 'right' },
+                ],
+                rows: dayBook.map((e, i) => [i + 1, e.date, e.type, e.desc, e.debit, e.credit]),
+                totalsRow: ['', 'TOTAL', `${dayBook.length} entries`, '', totDeb, totCred],
+            };
+        }
+        if (reportType === 'outstanding') {
+            const totDeb = outstandingByParty.reduce((s, r) => s + r.debit, 0);
+            const totCred = outstandingByParty.reduce((s, r) => s + r.credit, 0);
+            const totOut = outstandingByParty.reduce((s, r) => s + r.outstanding, 0);
+            return {
+                title: 'Party-wise Outstanding Report',
+                subtitle: `${outstandingByParty.length} Parties with Pending Balance • As of ${toDate}`,
+                filenameBase: `Outstanding_Report_${today()}`,
+                sheetName: 'Outstanding',
+                companyDetails,
+                orientation: 'portrait',
+                summaryCards: [
+                    { label: 'Total Invoiced', value: fmt(totDeb) },
+                    { label: 'Total Received', value: fmt(totCred) },
+                    { label: 'Total Outstanding', value: fmt(totOut) },
+                ],
+                columns: [
+                    { header: '#', align: 'center' },
+                    { header: 'Party Name', align: 'left' },
+                    { header: 'Total Invoiced (₹)', align: 'right' },
+                    { header: 'Received (₹)', align: 'right' },
+                    { header: 'Outstanding (₹)', align: 'right' },
+                ],
+                rows: outstandingByParty.map((r, i) => [i + 1, r.party, r.debit, r.credit, r.outstanding]),
+                totalsRow: ['', 'TOTAL OUTSTANDING', totDeb, totCred, totOut],
+            };
+        }
+        if (reportType === 'gst') {
+            return {
+                title: 'GST Summary Report (18%)',
+                subtitle: `${periodSub} • ${filteredLRs.length} Invoiced LRs`,
+                filenameBase: `GST_Summary_${fromDate}_to_${toDate}`,
+                sheetName: 'GST Summary',
+                companyDetails,
+                orientation: 'landscape',
+                summaryCards: [
+                    { label: 'Taxable Value', value: fmt(gstSummary.taxable) },
+                    { label: 'CGST @9%', value: fmt(gstSummary.cgst) },
+                    { label: 'SGST @9%', value: fmt(gstSummary.sgst) },
+                    { label: 'Total GST (18%)', value: fmt(gstSummary.cgst + gstSummary.sgst) },
+                ],
+                columns: [
+                    { header: '#', align: 'center' },
+                    { header: 'Invoice No', align: 'left' },
+                    { header: 'LR No', align: 'left' },
+                    { header: 'Date', align: 'left' },
+                    { header: 'Party', align: 'left' },
+                    { header: 'Taxable (₹)', align: 'right' },
+                    { header: 'CGST 9% (₹)', align: 'right' },
+                    { header: 'SGST 9% (₹)', align: 'right' },
+                    { header: 'Total GST (₹)', align: 'right' },
+                ],
+                rows: filteredLRs.map((lr, i) => {
+                    const taxable = lr.freight || 0;
+                    const cgst = (taxable * 9) / 100;
+                    const sgst = (taxable * 9) / 100;
+                    return [i + 1, lr.invoiceNo || '--', lr.lrNo, lr.date, lr.billingTo?.name || lr.consignor?.name || '--', taxable, cgst, sgst, cgst + sgst];
+                }),
+                totalsRow: ['', 'TOTAL', '', '', `${filteredLRs.length} LRs`, gstSummary.taxable, gstSummary.cgst, gstSummary.sgst, gstSummary.cgst + gstSummary.sgst],
+            };
+        }
+
+        return {
+            title: 'Trial Balance',
+            subtitle: periodSub,
+            filenameBase: `Trial_Balance_${fromDate}_to_${toDate}`,
+            sheetName: 'Trial Balance',
+            companyDetails,
+            orientation: 'portrait',
+            columns: [
+                { header: 'Account Head', align: 'left' },
+                { header: 'Debit (₹)', align: 'right' },
+                { header: 'Credit (₹)', align: 'right' },
+            ],
+            rows: [
+                ['Freight Revenue (Trade Receivables)', totalRevenue, 0],
+                ['Payments Received (Cash/Bank)', 0, received],
+                ['Operating Expenses', totalExpenses, 0],
+            ],
+            totalsRow: [`Closing Balance (Net ${netProfit >= 0 ? 'Profit' : 'Loss'}: ${fmt(Math.abs(netProfit))})`, totalRevenue + totalExpenses, received],
+        };
     };
 
     return (
         <div className="space-y-5">
-            {/* Report Selector */}
+            {/* Report Selector & Export Bar */}
             <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-4">
-                <div className="flex flex-wrap gap-3 items-end">
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 mb-1">REPORT TYPE</label>
-                        <select value={reportType} onChange={e => setReportType(e.target.value as any)}
-                            className="border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-gray-50 font-semibold">
-                            <option value="pl">📊 Profit & Loss</option>
-                            <option value="daybook">📅 Day Book</option>
-                            <option value="outstanding">⏳ Outstanding Report</option>
-                            <option value="gst">🧾 GST Summary</option>
-                            <option value="trial">⚖️ Trial Balance</option>
-                        </select>
+                <div className="flex flex-wrap gap-3 items-end justify-between">
+                    <div className="flex flex-wrap gap-3 items-end">
+                        <div>
+                            <label className="block text-xs font-bold text-gray-500 mb-1">REPORT TYPE</label>
+                            <select value={reportType} onChange={e => setReportType(e.target.value as any)}
+                                className="border border-gray-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-gray-50 font-semibold">
+                                <option value="pl">📊 Profit & Loss</option>
+                                <option value="daybook">📅 Day Book</option>
+                                <option value="outstanding">⏳ Outstanding Report</option>
+                                <option value="gst">🧾 GST Summary</option>
+                                <option value="trial">⚖️ Trial Balance</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-gray-500 mb-1">FROM</label>
+                            <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}
+                                className="border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" />
+                        </div>
+                        <div>
+                            <label className="block text-xs font-bold text-gray-500 mb-1">TO</label>
+                            <input type="date" value={toDate} onChange={e => setToDate(e.target.value)}
+                                className="border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" />
+                        </div>
                     </div>
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 mb-1">FROM</label>
-                        <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)}
-                            className="border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" />
-                    </div>
-                    <div>
-                        <label className="block text-xs font-bold text-gray-500 mb-1">TO</label>
-                        <input type="date" value={toDate} onChange={e => setToDate(e.target.value)}
-                            className="border border-gray-200 rounded-xl px-3 py-2.5 text-sm focus:outline-none focus:border-blue-500 bg-gray-50" />
-                    </div>
-                    <button onClick={handlePrint} className="px-4 py-2.5 bg-gray-800 text-white rounded-xl text-sm font-bold shadow hover:bg-gray-900">🖨️ Print</button>
+                    <ExportActionBar getConfig={getReportExportConfig} />
                 </div>
             </div>
 
@@ -4391,11 +4968,13 @@ const TruckPnlTab = ({
     lorryReceipts,
     vouchers,
     savedTrucks = [],
+    companyDetails,
     onOpenGarage
 }: {
     lorryReceipts: LorryReceipt[];
     vouchers: Voucher[];
     savedTrucks?: SavedTruck[];
+    companyDetails?: CompanyDetails;
     onOpenGarage?: (truckNo?: string) => void;
 }) => {
     // 1. Gather all unique trucks from savedTrucks, LRs, and expense vouchers
@@ -4417,7 +4996,7 @@ const TruckPnlTab = ({
     const fleetMetrics = useMemo(() => {
         return allTruckNumbers.map(truckNo => {
             const saved = savedTrucks.find(t => t.truckNo.toUpperCase().trim() === truckNo);
-            
+
             // LRs for this truck
             const truckLRs = lorryReceipts.filter(lr => lr.truckNo && lr.truckNo.toUpperCase().trim() === truckNo);
             const totalFreight = truckLRs.reduce((s, lr) => s + (Number(lr.freight) || 0), 0);
@@ -4503,60 +5082,112 @@ const TruckPnlTab = ({
             });
     }, [fleetMetrics, searchTruck, sortField]);
 
-    const exportCsv = () => {
-        const headers = ['Truck Number', 'Make/Brand', 'Trips Count', 'Freight Earned (₹)', 'Expenses (₹)', 'Net Profit (₹)', 'Margin %'];
-        const rows = fleetMetrics.map(t => [
+    const getFleetExportConfig = (): AccountingReportConfig => ({
+        title: 'Fleet Profit & Loss Report',
+        subtitle: `${sortedTrucks.length} Trucks • Net Fleet Profit: ${fmt(totalFleetProfit)} (${avgFleetMargin.toFixed(1)}% margin)`,
+        filenameBase: `Fleet_Profit_Loss_${today()}`,
+        sheetName: 'Fleet P&L',
+        companyDetails,
+        orientation: 'landscape',
+        summaryCards: [
+            { label: 'Fleet Freight Revenue', value: fmt(totalFleetFreight) },
+            { label: 'Fleet Trip Expenses', value: fmt(totalFleetExpenses) },
+            { label: 'Net Operating Profit', value: fmt(totalFleetProfit) },
+            { label: 'Average Margin', value: `${avgFleetMargin.toFixed(1)}%` },
+        ],
+        columns: [
+            { header: 'Rank', align: 'center' },
+            { header: 'Truck Number', align: 'left' },
+            { header: 'Make & Model', align: 'left' },
+            { header: 'Trips', align: 'right' },
+            { header: 'Freight Revenue (₹)', align: 'right' },
+            { header: 'Trip Expenses (₹)', align: 'right' },
+            { header: 'Net Profit / Loss (₹)', align: 'right' },
+            { header: 'Margin %', align: 'right' },
+        ],
+        rows: sortedTrucks.map((t, idx) => [
+            idx + 1,
             t.truckNo,
-            t.make,
+            `${t.make} ${t.model}`.trim(),
             t.tripsCount,
             t.totalFreight,
             t.totalExpenses,
             t.netProfit,
-            `${t.margin.toFixed(1)}%`
-        ]);
-        const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `Fleet_Profit_Loss_${today()}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        toast.success('Fleet Profit & Loss exported to CSV ✅');
+            `${t.margin.toFixed(1)}%`,
+        ]),
+        totalsRow: [
+            '',
+            'FLEET TOTAL',
+            `${sortedTrucks.length} trucks`,
+            sortedTrucks.reduce((s, t) => s + t.tripsCount, 0),
+            sortedTrucks.reduce((s, t) => s + t.totalFreight, 0),
+            sortedTrucks.reduce((s, t) => s + t.totalExpenses, 0),
+            sortedTrucks.reduce((s, t) => s + t.netProfit, 0),
+            `${avgFleetMargin.toFixed(1)}%`,
+        ],
+    });
+
+    const getSelectedTruckExportConfig = (): AccountingReportConfig => {
+        const t = activeTruckData!;
+        return {
+            title: `Truck P&L Statement — ${t.truckNo}`,
+            subtitle: `${t.make} ${t.model} • ${t.tripsCount} Trips • Margin: ${t.margin.toFixed(1)}%`,
+            filenameBase: `Truck_PnL_${t.truckNo.replace(/[^a-zA-Z0-9]/g, '_')}_${today()}`,
+            sheetName: t.truckNo,
+            companyDetails,
+            orientation: 'portrait',
+            summaryCards: [
+                { label: 'LR Freight Revenue', value: fmt(t.totalFreight) },
+                { label: 'Trip Expenses', value: fmt(t.totalExpenses) },
+                { label: 'Net Profit / Loss', value: fmt(t.netProfit) },
+                { label: 'Avg Freight / Trip', value: t.tripsCount > 0 ? fmt(Math.round(t.totalFreight / t.tripsCount)) : '0' },
+            ],
+            columns: [
+                { header: 'Expense Category', align: 'left' },
+                { header: 'Share %', align: 'right' },
+                { header: 'Amount (₹)', align: 'right' },
+            ],
+            rows: (Object.entries(t.catBreakdown) as [string, number][]).map(([cat, amt]) => [
+                cat,
+                t.totalExpenses > 0 ? `${(((amt || 0) / t.totalExpenses) * 100).toFixed(1)}%` : '0.0%',
+                amt || 0,
+            ]),
+            totalsRow: ['TOTAL TRIP EXPENSES', '100%', t.totalExpenses],
+        };
     };
 
     return (
         <div className="space-y-6">
-            
+
             {/* ── Top Fleet KPI Cards ── */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <StatCard 
-                    label="Fleet Freight Revenue" 
-                    value={fmt(totalFleetFreight)} 
-                    sub={`${fleetMetrics.reduce((s, t) => s + t.tripsCount, 0)} Total LRs`} 
-                    color="bg-blue-100 text-blue-700" 
-                    icon="🚛" 
+                <StatCard
+                    label="Fleet Freight Revenue"
+                    value={fmt(totalFleetFreight)}
+                    sub={`${fleetMetrics.reduce((s, t) => s + t.tripsCount, 0)} Total LRs`}
+                    color="bg-blue-100 text-blue-700"
+                    icon="🚛"
                 />
-                <StatCard 
-                    label="Fleet Trip Expenses" 
-                    value={fmt(totalFleetExpenses)} 
-                    sub="Fuel, Toll, Repairs & Drivers" 
-                    color="bg-rose-100 text-rose-700" 
-                    icon="⛽" 
+                <StatCard
+                    label="Fleet Trip Expenses"
+                    value={fmt(totalFleetExpenses)}
+                    sub="Fuel, Toll, Repairs & Drivers"
+                    color="bg-rose-100 text-rose-700"
+                    icon="⛽"
                 />
-                <StatCard 
-                    label="Fleet Net Operating Profit" 
-                    value={fmt(totalFleetProfit)} 
-                    sub={`${avgFleetMargin.toFixed(1)}% Fleet Margin`} 
-                    color={totalFleetProfit >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"} 
-                    icon="💰" 
+                <StatCard
+                    label="Fleet Net Operating Profit"
+                    value={fmt(totalFleetProfit)}
+                    sub={`${avgFleetMargin.toFixed(1)}% Fleet Margin`}
+                    color={totalFleetProfit >= 0 ? "bg-emerald-100 text-emerald-700" : "bg-red-100 text-red-700"}
+                    icon="💰"
                 />
-                <StatCard 
-                    label="Top Performing Truck" 
-                    value={topTruck ? topTruck.truckNo : '—'} 
-                    sub={topTruck ? `${fmt(topTruck.netProfit)} profit (${topTruck.tripsCount} trips)` : 'No Data'} 
-                    color="bg-amber-100 text-amber-700" 
-                    icon="🏆" 
+                <StatCard
+                    label="Top Performing Truck"
+                    value={topTruck ? topTruck.truckNo : '—'}
+                    sub={topTruck ? `${fmt(topTruck.netProfit)} profit (${topTruck.tripsCount} trips)` : 'No Data'}
+                    color="bg-amber-100 text-amber-700"
+                    icon="🏆"
                 />
             </div>
 
@@ -4576,17 +5207,18 @@ const TruckPnlTab = ({
                                     </span>
                                 </div>
                                 <div className="text-xs text-gray-500 font-medium">
-                                    {activeTruckData.driverName ? `Driver: ${activeTruckData.driverName}` : 'Self Driven'} 
+                                    {activeTruckData.driverName ? `Driver: ${activeTruckData.driverName}` : 'Self Driven'}
                                     {activeTruckData.ownerName && ` • Owner: ${activeTruckData.ownerName}`}
                                 </div>
                             </div>
                         </div>
 
-                        <div className="flex items-center gap-2 w-full sm:w-auto">
+                        <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+                            <ExportActionBar getConfig={getSelectedTruckExportConfig} compact />
                             {onOpenGarage && (
                                 <button
                                     onClick={() => onOpenGarage(activeTruckData.truckNo)}
-                                    className="flex-1 sm:flex-none px-4 py-2.5 bg-slate-900 hover:bg-blue-600 text-white rounded-xl font-bold text-xs sm:text-sm shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
+                                    className="flex-1 sm:flex-none px-4 py-2 bg-slate-900 hover:bg-blue-600 text-white rounded-xl font-bold text-xs shadow-md transition flex items-center justify-center gap-2 cursor-pointer"
                                 >
                                     <span>🚛 Inspect in 3D Garage</span>
                                     <span>→</span>
@@ -4646,9 +5278,9 @@ const TruckPnlTab = ({
                                         </div>
                                         <div className="text-sm font-black text-gray-900">{fmt(amt || 0)}</div>
                                         <div className="w-full bg-gray-200 h-1.5 rounded-full mt-1.5 overflow-hidden">
-                                            <div 
-                                                className="bg-orange-500 h-full rounded-full transition-all" 
-                                                style={{ width: `${Math.min(Number(pct), 100)}%` }} 
+                                            <div
+                                                className="bg-orange-500 h-full rounded-full transition-all"
+                                                style={{ width: `${Math.min(Number(pct), 100)}%` }}
                                             />
                                         </div>
                                     </div>
@@ -4685,14 +5317,7 @@ const TruckPnlTab = ({
                             <option value="expenses">Sort: Trip Expenses</option>
                             <option value="trips">Sort: Total Trips</option>
                         </select>
-                        <button
-                            onClick={exportCsv}
-                            className="p-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shrink-0"
-                            title="Export to CSV"
-                        >
-                            <span>📥</span>
-                            <span className="hidden sm:inline">Export</span>
-                        </button>
+                        <ExportActionBar getConfig={getFleetExportConfig} compact />
                     </div>
                 </div>
 
@@ -4722,8 +5347,8 @@ const TruckPnlTab = ({
                                 sortedTrucks.map((truck, idx) => {
                                     const isSelected = truck.truckNo === selectedTruck;
                                     return (
-                                        <tr 
-                                            key={truck.truckNo} 
+                                        <tr
+                                            key={truck.truckNo}
                                             onClick={() => setSelectedTruck(truck.truckNo)}
                                             className={`hover:bg-blue-50/40 transition cursor-pointer ${isSelected ? 'bg-blue-50/70' : ''}`}
                                         >
@@ -4811,7 +5436,7 @@ const GSTCenterTab = ({
             const rate = selectedGstRate;
             // Check if intra-state or inter-state
             const isInterstate = lr.fromPlace && lr.toPlace && lr.fromPlace.split(',')[0].trim().toLowerCase() !== lr.toPlace.split(',')[0].trim().toLowerCase();
-            
+
             let cgst = 0;
             let sgst = 0;
             let igst = 0;
@@ -4831,7 +5456,7 @@ const GSTCenterTab = ({
                 invoiceDate: lr.invoiceDate || lr.date,
                 lrNo: lr.lrNo,
                 party: lr.billingTo?.name || lr.consignor?.name || 'Party',
-                partyGst: lr.billingTo?.gstin || lr.consignor?.gstin || 'Unregistered',
+                partyGst: lr.billingTo?.gst || (lr.billingTo as any)?.gstin || lr.consignor?.gst || (lr.consignor as any)?.gstin || 'Unregistered',
                 from: lr.fromPlace,
                 to: lr.toPlace,
                 taxable,
@@ -4870,65 +5495,82 @@ const GSTCenterTab = ({
     const totalGST = totalCGST + totalSGST + totalIGST;
     const totalInvoiceValue = totalTaxable + totalGST;
 
-    const exportGstCsv = () => {
-        const headers = ['Invoice No', 'Date', 'LR No', 'Party Name', 'Party GSTIN', 'Taxable Freight (₹)', 'Rate %', 'CGST (₹)', 'SGST (₹)', 'IGST (₹)', 'Total GST (₹)', 'Invoice Value (₹)'];
-        const rows = filteredRows.map(r => [
-            r.invoiceNo,
-            r.invoiceDate,
+    const getGstExportConfig = (): AccountingReportConfig => ({
+        title: 'GST Filing Schedule (GSTR-1)',
+        subtitle: `Period: ${fromDate} to ${toDate} • ${filteredRows.length} Invoices • Rate: ${selectedGstRate}%`,
+        filenameBase: `GST_Collection_Report_${today()}`,
+        sheetName: 'GST Collection',
+        companyDetails,
+        orientation: 'landscape',
+        summaryCards: [
+            { label: 'Taxable Turnover', value: fmt(totalTaxable) },
+            { label: 'CGST', value: fmt(totalCGST) },
+            { label: 'SGST', value: fmt(totalSGST) },
+            { label: 'Total GST Collected', value: fmt(totalGST) },
+        ],
+        columns: [
+            { header: '#', align: 'center' },
+            { header: 'Invoice No', align: 'left' },
+            { header: 'Date', align: 'left' },
+            { header: 'LR No', align: 'left' },
+            { header: 'Party Name', align: 'left' },
+            { header: 'Party GSTIN', align: 'left' },
+            { header: 'Taxable (₹)', align: 'right' },
+            { header: 'CGST (₹)', align: 'right' },
+            { header: 'SGST (₹)', align: 'right' },
+            { header: 'IGST (₹)', align: 'right' },
+            { header: 'Total GST (₹)', align: 'right' },
+            { header: 'Invoice Total (₹)', align: 'right' },
+        ],
+        rows: filteredRows.map((r, i) => [
+            i + 1,
+            r.invoiceNo || '--',
+            r.invoiceDate || '--',
             r.lrNo,
-            `"${r.party}"`,
+            r.party,
             r.partyGst,
             r.taxable,
-            `${r.rate}%`,
             r.cgst,
             r.sgst,
             r.igst,
             r.totalGst,
-            r.invoiceTotal
-        ]);
-        const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
-        const encodedUri = encodeURI(csvContent);
-        const link = document.createElement('a');
-        link.setAttribute('href', encodedUri);
-        link.setAttribute('download', `GST_Collection_Report_${today()}.csv`);
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        toast.success('GST Collection Report exported to CSV ✅');
-    };
+            r.invoiceTotal,
+        ]),
+        totalsRow: ['', 'TOTAL', `${filteredRows.length} invoices`, '', '', '', totalTaxable, totalCGST, totalSGST, totalIGST, totalGST, totalInvoiceValue],
+    });
 
     return (
         <div className="space-y-6">
-            
+
             {/* ── Top GST Metric Cards ── */}
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                <StatCard 
-                    label="Total GST Collected" 
-                    value={fmt(totalGST)} 
-                    sub={`${filteredRows.length} Invoices Filed (${selectedGstRate}% Rate)`} 
-                    color="bg-emerald-100 text-emerald-700" 
-                    icon="🏛️" 
+                <StatCard
+                    label="Total GST Collected"
+                    value={fmt(totalGST)}
+                    sub={`${filteredRows.length} Invoices Filed (${selectedGstRate}% Rate)`}
+                    color="bg-emerald-100 text-emerald-700"
+                    icon="🏛️"
                 />
-                <StatCard 
-                    label={`CGST Collected (@${(selectedGstRate / 2).toFixed(1)}%)`} 
-                    value={fmt(totalCGST)} 
-                    sub="Central GST Pool" 
-                    color="bg-blue-100 text-blue-700" 
-                    icon="📊" 
+                <StatCard
+                    label={`CGST Collected (@${(selectedGstRate / 2).toFixed(1)}%)`}
+                    value={fmt(totalCGST)}
+                    sub="Central GST Pool"
+                    color="bg-blue-100 text-blue-700"
+                    icon="📊"
                 />
-                <StatCard 
-                    label={`SGST Collected (@${(selectedGstRate / 2).toFixed(1)}%)`} 
-                    value={fmt(totalSGST)} 
-                    sub="State GST Pool" 
-                    color="bg-indigo-100 text-indigo-700" 
-                    icon="📈" 
+                <StatCard
+                    label={`SGST Collected (@${(selectedGstRate / 2).toFixed(1)}%)`}
+                    value={fmt(totalSGST)}
+                    sub="State GST Pool"
+                    color="bg-indigo-100 text-indigo-700"
+                    icon="📈"
                 />
-                <StatCard 
-                    label={`IGST Collected (@${selectedGstRate.toFixed(1)}%)`} 
-                    value={fmt(totalIGST)} 
-                    sub="Inter-state Transport" 
-                    color="bg-purple-100 text-purple-700" 
-                    icon="🌐" 
+                <StatCard
+                    label={`IGST Collected (@${selectedGstRate.toFixed(1)}%)`}
+                    value={fmt(totalIGST)}
+                    sub="Inter-state Transport"
+                    color="bg-purple-100 text-purple-700"
+                    icon="🌐"
                 />
             </div>
 
@@ -4986,13 +5628,7 @@ const GSTCenterTab = ({
                             onChange={e => setSearchQuery(e.target.value)}
                             className="p-2 border border-gray-200 rounded-xl text-xs font-bold flex-1 sm:w-44 focus:outline-none focus:border-blue-500"
                         />
-                        <button
-                            onClick={exportGstCsv}
-                            className="p-2 bg-slate-900 hover:bg-blue-600 text-white rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shrink-0"
-                        >
-                            <span>📥</span>
-                            <span>Export CSV</span>
-                        </button>
+                        <ExportActionBar getConfig={getGstExportConfig} compact />
                     </div>
                 </div>
 
@@ -5060,7 +5696,7 @@ const GSTCenterTab = ({
                         </tbody>
                         <tfoot>
                             <tr className="border-t-2 border-gray-300 bg-gray-50 font-black text-gray-900">
-                                <td colSpan={4} className="px-4 py-3 uppercase text-xs">TOTALS ({filteredRows.length} INVOICES)</td>
+                                <td colSpan={5} className="px-4 py-3 uppercase text-xs">TOTALS ({filteredRows.length} INVOICES)</td>
                                 <td className="px-4 py-3 text-right text-blue-900">{fmt(totalTaxable)}</td>
                                 <td className="px-4 py-3 text-right text-blue-900">{fmt(totalCGST)}</td>
                                 <td className="px-4 py-3 text-right text-indigo-900">{fmt(totalSGST)}</td>
@@ -5078,12 +5714,13 @@ const GSTCenterTab = ({
 };
 
 // ─── MAIN COMPONENT ───────────────────────────────────────────────────────────
-const AccountingView: React.FC<AccountingViewProps> = ({ 
-    lorryReceipts, 
-    companyDetails, 
-    savedParties, 
+const AccountingView: React.FC<AccountingViewProps> = ({
+    lorryReceipts,
+    companyDetails,
+    savedParties,
     savedTrucks = [],
     onBack,
+    onGoHome,
     onOpenGarage,
     initialTab,
     onTabChange
@@ -5121,6 +5758,124 @@ const AccountingView: React.FC<AccountingViewProps> = ({
 
     useEffect(() => { loadData(); }, [loadData]);
 
+    const handleExportAllAccountingExcel = async () => {
+        const toastId = toast.loading('Building Complete Accounting Excel Workbook...');
+        try {
+            const invoicedLRs = lorryReceipts.filter(lr => lr.isInvoiceGenerated);
+            const expenseVouchers = vouchers.filter(isExpenseVoucher);
+            const totalRev = invoicedLRs.reduce((s, lr) => s + (lr.freight || 0), 0);
+            const totalRec = payments.reduce((s, p) => s + (Number(p.amount) || 0), 0);
+            const totalExp = expenseVouchers.reduce((s, v) => s + (Number(v.amount) || 0), 0);
+
+            // Invoices grouping
+            const invGrouped: Record<string, LorryReceipt[]> = {};
+            invoicedLRs.filter(lr => lr.invoiceNo).forEach(lr => {
+                const k = lr.invoiceNo!;
+                if (!invGrouped[k]) invGrouped[k] = [];
+                invGrouped[k].push(lr);
+            });
+            const invoiceRows = (Object.entries(invGrouped) as [string, LorryReceipt[]][]).map(([invNo, lrs], idx) => {
+                const freight = lrs.reduce((s, l) => s + (l.freight || 0), 0);
+                const rec = payments.filter(p => p.invoice_nos?.includes(invNo)).reduce((s, p) => s + (Number(p.amount) || 0), 0);
+                const out = Math.max(0, freight - rec);
+                const party = lrs[0]?.billingTo?.name || lrs[0]?.consignor?.name || '--';
+                const dt = lrs[0]?.invoiceDate || lrs[0]?.date || '--';
+                const status = rec >= freight ? 'PAID' : rec > 0 ? 'PARTIAL' : 'UNPAID';
+                return [idx + 1, invNo, party, dt, lrs.length, freight, rec, out, status];
+            });
+
+            // Truck P&L grouping
+            const truckSet = new Set<string>();
+            savedTrucks.forEach(t => t.truckNo && truckSet.add(t.truckNo.toUpperCase().trim()));
+            lorryReceipts.forEach(lr => lr.truckNo && truckSet.add(lr.truckNo.toUpperCase().trim()));
+            const truckRows = Array.from(truckSet).map((tNo, idx) => {
+                const tLrs = lorryReceipts.filter(l => l.truckNo?.toUpperCase().trim() === tNo && l.status !== 'Cancelled');
+                const tFreight = tLrs.reduce((s, l) => s + (Number(l.freight) || 0), 0);
+                const tExp = expenseVouchers
+                    .filter(v => v.description?.toUpperCase().includes(`[TRUCK: ${tNo}]`) || v.party_name?.toUpperCase().trim() === tNo)
+                    .reduce((s, v) => s + (Number(v.amount) || 0), 0);
+                const profit = tFreight - tExp;
+                return [idx + 1, tNo, tLrs.length, tFreight, tExp, profit, tFreight > 0 ? `${((profit / tFreight) * 100).toFixed(1)}%` : '0.0%'];
+            });
+
+            await exportAccountingMultiSheetExcel({
+                companyDetails,
+                filenameBase: `BiltyBook_Complete_Accounting_${today()}`,
+                sheets: [
+                    {
+                        sheetName: 'Overview',
+                        title: 'Accounting Financial Overview',
+                        subtitle: `Generated on ${today()}`,
+                        columns: ['Metric', 'Value'],
+                        rows: [
+                            ['Total LRs', lorryReceipts.length],
+                            ['Invoiced LRs', invoicedLRs.length],
+                            ['Total Invoiced Revenue (₹)', totalRev],
+                            ['Total Payments Received (₹)', totalRec],
+                            ['Total Outstanding (₹)', Math.max(0, totalRev - totalRec)],
+                            ['Total Expenses (₹)', totalExp],
+                            ['Net Profit (₹)', totalRev - totalExp],
+                        ],
+                    },
+                    {
+                        sheetName: 'Invoices & Aging',
+                        title: 'Invoice Register',
+                        columns: ['#', 'Invoice No', 'Party', 'Date', 'LRs', 'Total Freight (₹)', 'Received (₹)', 'Outstanding (₹)', 'Status'],
+                        rows: invoiceRows,
+                        totalsRow: ['', 'TOTAL', `${invoiceRows.length} invoices`, '', '', totalRev, totalRec, Math.max(0, totalRev - totalRec), ''],
+                    },
+                    {
+                        sheetName: 'Payments',
+                        title: 'Payment Receipts Register',
+                        columns: ['#', 'Date', 'Receipt No', 'Party', 'Net Amount (₹)', 'TDS (₹)', 'Gross Settled (₹)', 'Mode', 'Invoices', 'Notes'],
+                        rows: payments.map((p, idx) => {
+                            const net = Number(p.amount) || 0;
+                            const tds = Number(p.tds_amount) || 0;
+                            return [idx + 1, p.date, p.receipt_no || '--', p.party_name, net, tds, Number(p.total_amount) || net + tds, p.payment_mode, (p.invoice_nos || []).join(', ') || '--', p.notes || '--'];
+                        }),
+                        totalsRow: [
+                            '',
+                            'TOTAL',
+                            `${payments.length} receipts`,
+                            '',
+                            totalRec,
+                            payments.reduce((s, p) => s + (Number(p.tds_amount) || 0), 0),
+                            payments.reduce((s, p) => s + (Number(p.total_amount) || (Number(p.amount) || 0) + (Number(p.tds_amount) || 0)), 0),
+                            '',
+                            '',
+                            '',
+                        ],
+                    },
+                    {
+                        sheetName: 'Expenses',
+                        title: 'Expense Vouchers Register',
+                        columns: ['#', 'Date', 'Voucher No', 'Party / Truck', 'Description', 'Mode', 'Amount (₹)'],
+                        rows: expenseVouchers.map((v, idx) => [idx + 1, v.date, v.voucher_no || '--', v.party_name || 'General', v.description, v.payment_mode, Number(v.amount) || 0]),
+                        totalsRow: ['', 'TOTAL', `${expenseVouchers.length} vouchers`, '', '', '', totalExp],
+                    },
+                    {
+                        sheetName: 'Truck P&L',
+                        title: 'Fleet Profit & Loss',
+                        columns: ['#', 'Truck Number', 'Trips', 'Freight Revenue (₹)', 'Expenses (₹)', 'Net Profit (₹)', 'Margin %'],
+                        rows: truckRows,
+                    },
+                    {
+                        sheetName: 'GST Schedule',
+                        title: 'GST Collection Schedule (18% Default)',
+                        columns: ['#', 'Invoice No', 'Date', 'LR No', 'Party', 'Party GSTIN', 'Taxable (₹)', 'CGST 9% (₹)', 'SGST 9% (₹)', 'Total GST (₹)'],
+                        rows: invoicedLRs.filter(l => l.invoiceNo).map((lr, idx) => {
+                            const tax = Number(lr.freight) || 0;
+                            return [idx + 1, lr.invoiceNo || '--', lr.invoiceDate || lr.date, lr.lrNo, lr.billingTo?.name || lr.consignor?.name || '--', lr.billingTo?.gst || lr.consignor?.gst || 'Unregistered', tax, tax * 0.09, tax * 0.09, tax * 0.18];
+                        }),
+                    },
+                ],
+            });
+            toast.success('Complete Accounting Excel Workbook downloaded! ✅', { id: toastId });
+        } catch (err: any) {
+            toast.error('Export failed: ' + (err?.message || 'Error'), { id: toastId });
+        }
+    };
+
     const TABS: { id: AccTab; label: string; icon: string; badge?: string }[] = [
         { id: 'overview', label: 'Overview', icon: '📊' },
         { id: 'truck-pnl', label: 'Truck P&L', icon: '🚛', badge: 'PROFIT' },
@@ -5143,14 +5898,30 @@ const AccountingView: React.FC<AccountingViewProps> = ({
                             Back
                         </button>
                         <div className="h-5 w-px bg-gray-300" />
-                        <div className="flex items-center gap-2">
-                            <div className="w-8 h-8 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-lg flex items-center justify-center text-white font-black text-sm">₹</div>
+                        <button
+                            type="button"
+                            onClick={onGoHome || onBack}
+                            title="Go to Home Screen"
+                            className="flex items-center gap-2 text-left cursor-pointer group hover:opacity-85 active:scale-[0.98] transition-all focus:outline-none"
+                        >
+                            {companyDetails.logoUrl ? (
+                                <img src={companyDetails.logoUrl} alt="Logo" className="w-8 h-8 rounded-lg object-contain bg-white border border-gray-200 p-0.5 shadow-2xs group-hover:scale-105 transition-transform" />
+                            ) : (
+                                <div className="w-8 h-8 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-lg flex items-center justify-center text-white font-black text-sm group-hover:scale-105 transition-transform">₹</div>
+                            )}
                             <div>
-                                <div className="font-black text-gray-800 leading-tight">Advanced Accounting</div>
+                                <div className="font-black text-gray-800 leading-tight group-hover:text-blue-700 transition-colors">Advanced Accounting</div>
                                 <div className="text-xs text-gray-500 leading-tight">{companyDetails.name || 'Your Company'}</div>
                             </div>
-                        </div>
-                        <div className="ml-auto flex items-center gap-2">
+                        </button>
+                        <div className="ml-auto flex items-center gap-2 flex-wrap">
+                            <button
+                                onClick={handleExportAllAccountingExcel}
+                                className="px-3 py-1.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg font-bold transition cursor-pointer flex items-center gap-1.5 shadow-xs"
+                                title="Export all Accounting tabs into a single multi-sheet Excel (.xlsx) workbook"
+                            >
+                                <span>📊 Export All (Excel)</span>
+                            </button>
                             {onOpenGarage && (
                                 <button
                                     onClick={() => onOpenGarage()}
@@ -5194,23 +5965,23 @@ const AccountingView: React.FC<AccountingViewProps> = ({
                     </div>
                 ) : (
                     <>
-                        {activeTab === 'overview' && <OverviewTab lorryReceipts={lorryReceipts} vouchers={vouchers} payments={payments} ledgerEntries={ledgerEntries} />}
-                        {activeTab === 'truck-pnl' && <TruckPnlTab lorryReceipts={lorryReceipts} vouchers={vouchers} savedTrucks={savedTrucks} onOpenGarage={onOpenGarage} />}
+                        {activeTab === 'overview' && <OverviewTab lorryReceipts={lorryReceipts} vouchers={vouchers} payments={payments} ledgerEntries={ledgerEntries} companyDetails={companyDetails} />}
+                        {activeTab === 'truck-pnl' && <TruckPnlTab lorryReceipts={lorryReceipts} vouchers={vouchers} savedTrucks={savedTrucks} companyDetails={companyDetails} onOpenGarage={onOpenGarage} />}
                         {activeTab === 'gst' && <GSTCenterTab lorryReceipts={lorryReceipts} companyDetails={companyDetails} />}
                         {activeTab === 'ledger' && (
-                            <LedgerTab 
-                                lorryReceipts={lorryReceipts} 
-                                ledgerEntries={ledgerEntries} 
-                                payments={payments} 
+                            <LedgerTab
+                                lorryReceipts={lorryReceipts}
+                                ledgerEntries={ledgerEntries}
+                                payments={payments}
                                 companyDetails={companyDetails}
                                 savedParties={savedParties}
-                                onRefresh={loadData} 
+                                onRefresh={loadData}
                             />
                         )}
-                        {activeTab === 'invoices' && <InvoicesTab lorryReceipts={lorryReceipts} payments={payments} />}
-                        {activeTab === 'payments' && <PaymentsTab payments={payments} lorryReceipts={lorryReceipts} onRefresh={loadData} />}
-                        {activeTab === 'expenses' && <ExpensesTab vouchers={vouchers} lorryReceipts={lorryReceipts} savedTrucks={savedTrucks} onRefresh={loadData} />}
-                        {activeTab === 'reports' && <ReportsTab lorryReceipts={lorryReceipts} vouchers={vouchers} payments={payments} />}
+                        {activeTab === 'invoices' && <InvoicesTab lorryReceipts={lorryReceipts} payments={payments} companyDetails={companyDetails} />}
+                        {activeTab === 'payments' && <PaymentsTab payments={payments} lorryReceipts={lorryReceipts} companyDetails={companyDetails} onRefresh={loadData} />}
+                        {activeTab === 'expenses' && <ExpensesTab vouchers={vouchers} lorryReceipts={lorryReceipts} savedTrucks={savedTrucks} companyDetails={companyDetails} onRefresh={loadData} />}
+                        {activeTab === 'reports' && <ReportsTab lorryReceipts={lorryReceipts} vouchers={vouchers} payments={payments} companyDetails={companyDetails} />}
                     </>
                 )}
             </div>

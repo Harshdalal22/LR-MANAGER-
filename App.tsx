@@ -1259,6 +1259,11 @@ const App: React.FC = () => {
                         initialTab={routeParams.tab as any || 'overview'}
                         onTabChange={(tab) => navigateTo('accounting', { tab })}
                         onBack={navigateBack}
+                        onGoHome={() => {
+                            setEditingLR(null);
+                            setDashboardSection(null);
+                            navigateTo('dashboard');
+                        }}
                         onOpenGarage={() => {
                             navigateTo('garage');
                         }}
@@ -1447,6 +1452,13 @@ const App: React.FC = () => {
                 settingsTrigger={headerSettingsTrigger}
                 isOperator={currentRole === 'Operator'}
                 onOpenAdminPanel={handleOpenAdminPanel}
+                onLogoClick={() => {
+                    setEditingLR(null);
+                    setIsSettingsModalOpen(false);
+                    setIsAdminPanelOpen(false);
+                    setDashboardSection(null);
+                    navigateTo('dashboard');
+                }}
             />
             <main className="max-w-[1680px] w-full mx-auto px-3 sm:px-6 lg:px-8 xl:px-10 py-4 md:py-6 pb-[calc(env(safe-area-inset-bottom,0px)+2rem)]">
                 <Suspense fallback={

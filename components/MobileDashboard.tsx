@@ -1,4 +1,4 @@
-﻿import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo } from 'react';
 import { LorryReceipt, View } from '../types';
 import { formatLRWhatsAppText, openWhatsAppDirect } from '../utils/whatsapp';
 
@@ -302,9 +302,17 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             {/* ========================================================================= */}
             <header className="sticky top-0 z-40 bg-slate-900 text-white px-5 pt-4 pb-4 rounded-b-2xl shadow-lg">
                 <div className="flex items-center justify-between">
-                    <div className="flex items-center space-x-3">
-                        {/* Avatar */}
-                        <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-md text-sm">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setActiveTab('dashboard');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                        }}
+                        title="Go to Home Screen"
+                        className="flex items-center space-x-3 text-left cursor-pointer group hover:opacity-90 active:scale-[0.98] transition-all focus:outline-none"
+                    >
+                        {/* Avatar / Company Logo */}
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-md text-sm overflow-hidden group-hover:scale-105 transition-transform">
                             {companyDetails?.logoUrl ? (
                                 <img src={companyDetails.logoUrl} alt="Logo" className="w-full h-full object-cover rounded-full" />
                             ) : (
@@ -320,7 +328,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 {greeting}
                             </h1>
                         </div>
-                    </div>
+                    </button>
 
                     <div className="flex items-center space-x-2">
                         {/* Frame View Toggle (Desktop helper) */}

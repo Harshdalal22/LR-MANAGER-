@@ -1,0 +1,11 @@
+User-agent: *
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Googlebot-Image
+Allow: /
+
+Sitemap: https://www.biltybook.com/sitemap.xml
+Sitemap: https://www.biltybook.online/sitemap.xml

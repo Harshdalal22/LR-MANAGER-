@@ -2,10 +2,11 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { LorryReceipt, CompanyDetails, LRStatus, SavedParty } from '../types';
-import { PencilIcon, TrashIcon, SearchIcon, PrintIcon, FilterIcon, DashboardIcon, CheckCircleIcon, ClockIcon, TruckIcon, XIcon, UploadIcon, DocumentTextIcon, InvoiceIcon, PlusIcon, ArrowLeftIcon } from './icons';
+import { PencilIcon, TrashIcon, SearchIcon, PrintIcon, FilterIcon, DashboardIcon, CheckCircleIcon, ClockIcon, TruckIcon, XIcon, UploadIcon, DocumentTextIcon, InvoiceIcon, PlusIcon, ArrowLeftIcon, WhatsAppIcon } from './icons';
 import LRPreviewModal, { LRContent } from './LRPreviewModal';
 import InvoiceModal from './InvoiceModal';
 import { Language, t } from '../utils/translations';
+import { shareLRWithPdfOnWhatsApp } from '../utils/whatsapp';
 import { addLedgerEntry, getVouchers, addVoucher, subscribeToVouchers, updateVoucher } from '../services/supabaseService';
 import { calculateFleetTotalDistance, getResolvedDistance, batchUpdateLRDistances } from '../services/fuelPriceService';
 import { toast } from 'react-hot-toast';
@@ -57,6 +58,33 @@ const LRList: React.FC<LRListProps> = ({
     const [statusFilter, setStatusFilter] = useState<LRStatus | 'All'>('All');
     const [selectedLRs, setSelectedLRs] = useState<Set<string>>(new Set());
     const [previewLR, setPreviewLR] = useState<LorryReceipt | null>(null);
+    const [sharingLRNo, setSharingLRNo] = useState<string | null>(null);
+
+    const handleShareLRWhatsApp = async (lr: LorryReceipt) => {
+        if (sharingLRNo) return;
+        setSharingLRNo(lr.lrNo);
+        const toastId = toast.loading(`Generating LR #${lr.lrNo} PDF for WhatsApp...`);
+        try {
+            const targetPhone = lr.consignee?.contact || lr.consignor?.contact || lr.driverContact || (lr.charges as any)?.driverContact || '';
+            const res = await shareLRWithPdfOnWhatsApp({
+                lr,
+                companyDetails,
+                targetPhone,
+            });
+            if (res.method === 'cancelled') {
+                toast.dismiss(toastId);
+            } else if (res.method === 'native-share') {
+                toast.success('LR PDF & details ready in WhatsApp!', { id: toastId });
+            } else {
+                toast.success(`LR PDF (${res.filename}) downloaded! Attach it in the opened WhatsApp chat.`, { id: toastId, duration: 5000 });
+            }
+        } catch (err) {
+            console.error('LR WhatsApp PDF share failed:', err);
+            toast.error('Failed to prepare LR PDF for WhatsApp.', { id: toastId });
+        } finally {
+            setSharingLRNo(null);
+        }
+    };
     const [showInvoiceModal, setShowInvoiceModal] = useState(false);
     const [isBulkPrinting, setIsBulkPrinting] = useState(false);
     const [showLedgerCreateModal, setShowLedgerCreateModal] = useState(false);
@@ -632,6 +660,15 @@ const LRList: React.FC<LRListProps> = ({
                                                 <button onClick={() => setPreviewLR(lr)} className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg hover:text-blue-600 transition-colors" title="Preview / Print">
                                                     <PrintIcon className="w-4 h-4" />
                                                 </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={sharingLRNo === lr.lrNo}
+                                                    onClick={() => handleShareLRWhatsApp(lr)}
+                                                    className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg hover:text-emerald-700 transition-colors disabled:opacity-50"
+                                                    title="Share LR PDF & Details on WhatsApp"
+                                                >
+                                                    <WhatsAppIcon className="w-4 h-4" />
+                                                </button>
                                                 <button onClick={() => onEdit(lr.lrNo)} className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg hover:text-green-600 transition-colors" title="Edit">
                                                     <PencilIcon className="w-4 h-4" />
                                                 </button>
@@ -643,9 +680,20 @@ const LRList: React.FC<LRListProps> = ({
                                     )}
                                     {isReadOnly && (
                                         <td className="px-4 py-3 text-center">
-                                            <button onClick={() => setPreviewLR(lr)} className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg hover:text-blue-600 transition-colors" title="Preview">
-                                                <PrintIcon className="w-4 h-4" />
-                                            </button>
+                                            <div className="flex items-center justify-center gap-2">
+                                                <button onClick={() => setPreviewLR(lr)} className="p-1.5 text-gray-500 hover:bg-gray-100 rounded-lg hover:text-blue-600 transition-colors" title="Preview">
+                                                    <PrintIcon className="w-4 h-4" />
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    disabled={sharingLRNo === lr.lrNo}
+                                                    onClick={() => handleShareLRWhatsApp(lr)}
+                                                    className="p-1.5 text-emerald-600 hover:bg-emerald-50 rounded-lg hover:text-emerald-700 transition-colors disabled:opacity-50"
+                                                    title="Share LR PDF & Details on WhatsApp"
+                                                >
+                                                    <WhatsAppIcon className="w-4 h-4" />
+                                                </button>
+                                            </div>
                                         </td>
                                     )}
                                 </tr>

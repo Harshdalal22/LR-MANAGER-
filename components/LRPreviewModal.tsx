@@ -5,7 +5,8 @@ import { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { LorryReceipt, CompanyDetails } from '../types';
 import { DownloadIcon, WhatsAppIcon, EmailIcon, XIcon, SaveIcon, PrintIcon } from './icons';
-import { openWhatsAppDirect } from '../utils/whatsapp';
+import { shareLRWithPdfOnWhatsApp } from '../utils/whatsapp';
+import { generateLRDetailsPdfFile } from '../utils/lrPdfGenerator';
 
 interface LRPreviewModalProps {
     isOpen: boolean;
@@ -979,11 +980,44 @@ Carrier: *${companyDetails.name || 'Speedway Logistics'}*
 ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
     };
 
-    // 1-Click Direct WhatsApp Share - immediately opens WhatsApp with full Bilty text
-    const handleDirectWhatsApp = (targetPhone?: string) => {
-        const summary = generateBiltyText();
-        openWhatsAppDirect(summary, targetPhone);
-        toast.success('Opening WhatsApp...');
+    const buildPreviewPdfResult = async () => {
+        const element = previewRef.current || (document.querySelector('.printable-area') as HTMLElement | null);
+        if (element) {
+            const { pdf, filename } = await generateBiltyPdfDoc(element);
+            const blob = pdf.output('blob');
+            const file = new File([blob], filename, { type: 'application/pdf' });
+            return { blob, file, filename };
+        }
+        return generateLRDetailsPdfFile(lr, companyDetails);
+    };
+
+    // 1-Click Direct WhatsApp Share - attaches LR PDF + opens WhatsApp with full Bilty text
+    const handleDirectWhatsApp = async (targetPhone?: string) => {
+        if (isExporting) return;
+        setIsExporting(true);
+        const toastId = toast.loading('Preparing LR PDF & WhatsApp...');
+        try {
+            const summary = generateBiltyText();
+            const res = await shareLRWithPdfOnWhatsApp({
+                lr,
+                companyDetails,
+                targetPhone,
+                customText: summary,
+                customPdfLoader: buildPreviewPdfResult,
+            });
+            if (res.method === 'cancelled') {
+                toast.dismiss(toastId);
+            } else if (res.method === 'native-share') {
+                toast.success('LR PDF & details ready in WhatsApp!', { id: toastId });
+            } else {
+                toast.success(`LR PDF (${res.filename}) downloaded! Attach it in WhatsApp chat.`, { id: toastId, duration: 5000 });
+            }
+        } catch (err) {
+            console.error('WhatsApp PDF share error:', err);
+            toast.error('Could not prepare PDF. Opening WhatsApp text...', { id: toastId });
+        } finally {
+            setIsExporting(false);
+        }
     };
 
     // Helper to generate a configured jsPDF instance with the bilty captured on a single page
@@ -1168,11 +1202,9 @@ ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
         }
     };
 
-    // WhatsApp Direct Send
-    const handleShareWhatsAppTo = (targetPhone: string, targetName: string) => {
-        const summary = generateBiltyText();
-        openWhatsAppDirect(summary, targetPhone);
-        toast.success(`Opening WhatsApp for ${targetName}...`);
+    // WhatsApp Direct Send with PDF attachment
+    const handleShareWhatsAppTo = async (targetPhone: string, targetName: string) => {
+        await handleDirectWhatsApp(targetPhone);
     };
 
     // Direct Email Send
@@ -1375,18 +1407,19 @@ ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
                             <span>Image</span>
                         </button>
 
-                        {/* Direct 1-Click WhatsApp Button */}
+                        {/* Direct 1-Click WhatsApp Button (PDF + Details) */}
                         <button
                             type="button"
+                            disabled={isExporting}
                             onClick={() => {
                                 const targetPhone = consigneeContact || consignorContact || driverContact || '';
                                 handleDirectWhatsApp(targetPhone);
                             }}
-                            className="flex items-center bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs shadow-md transition-all active:scale-95 gap-1.5 cursor-pointer"
-                            title="Share via WhatsApp"
+                            className="flex items-center bg-emerald-600 hover:bg-emerald-700 text-white px-3.5 py-2 rounded-xl font-bold text-xs shadow-md transition-all active:scale-95 disabled:opacity-50 gap-1.5 cursor-pointer"
+                            title="Share LR PDF & Details via WhatsApp"
                         >
                             <WhatsAppIcon className="w-4 h-4" />
-                            <span>WhatsApp</span>
+                            <span>WhatsApp PDF</span>
                         </button>
 
                         {/* Close / Back Button */}

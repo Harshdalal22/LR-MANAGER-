@@ -1,4 +1,5 @@
 import { LorryReceipt, CompanyDetails } from '../types';
+import { generateLRDetailsPdfFile, getLRChargeSummary, GeneratedPdfResult } from './lrPdfGenerator';
 
 /**
  * Clean and format phone numbers for WhatsApp
@@ -27,8 +28,12 @@ export const formatLRWhatsAppText = (lr: LorryReceipt, companyDetails?: Partial<
         ? `${actualWtMt} MT (${weightVal.toLocaleString('en-IN')} Kg)`
         : (weightVal > 0 ? `${weightVal.toLocaleString('en-IN')} Kg` : (pkgs > 0 ? `${pkgs} Pkgs` : 'As per invoice'));
     
-    const freightAmount = Number(lr.freight) || 0;
-    const freightStr = `₹ ${freightAmount.toLocaleString('en-IN')} (${lr.freightBasis || (lr.gstPaidBy === 'Consignor' ? 'PAID' : 'TO PAY')})`;
+    const charges = getLRChargeSummary(lr);
+    const basis = lr.freightBasis || (lr.gstPaidBy === 'Consignor' ? 'PAID' : 'TO PAY');
+    const freightStr = `₹ ${charges.grandTotal.toLocaleString('en-IN')} (${basis})`;
+    const driverPhone = lr.driverContact || (lr.charges as any)?.driverContact || '';
+    const driverStr = lr.driverName ? `${lr.driverName}${driverPhone ? ` (${driverPhone})` : ''}` : (driverPhone || '');
+    const podStr = lr.pod_path ? 'Uploaded ✅' : (lr.status === 'Delivered' ? 'Pending' : lr.status || 'Booked');
     
     const companyName = companyDetails?.name || 'BiltyBook Logistics';
     const helpline = companyDetails?.contact?.[0] ? `\n📞 Helpline: ${companyDetails.contact[0]}` : '';
@@ -43,7 +48,8 @@ export const formatLRWhatsAppText = (lr: LorryReceipt, companyDetails?: Partial<
 🏬 *Consignee:* ${lr.consignee?.name || 'N/A'}
 📦 *Packages:* ${pkgs > 0 ? `${pkgs} Pkgs` : 'As per invoice'}
 ⚖️ *Weight:* ${weightStr}
-💰 *Freight:* ${freightStr}
+💰 *Total Freight:* ${freightStr}${charges.advancePaid > 0 ? `\n💵 *Advance Paid:* ₹ ${charges.advancePaid.toLocaleString('en-IN')} | *Balance:* ₹ ${charges.balance.toLocaleString('en-IN')}` : ''}
+📌 *Status / POD:* ${podStr}${driverStr ? `\n🧑‍✈️ *Driver:* ${driverStr}` : ''}
 ${lr.ewayBillNo ? `📑 *E-Way Bill:* ${lr.ewayBillNo}\n` : ''}${lr.invoiceNo ? `🧾 *Invoice No:* ${lr.invoiceNo}\n` : ''}━━━━━━━━━━━━━━━━━━━━
 Carrier: *${companyName}*${helpline}`;
 };
@@ -88,5 +94,74 @@ export const openWhatsAppDirect = (text: string, rawPhone?: string): void => {
             window.open(url, '_blank');
         }
     }
+};
+
+export interface ShareLRWhatsAppOptions {
+    lr: LorryReceipt;
+    companyDetails?: Partial<CompanyDetails>;
+    targetPhone?: string;
+    customText?: string;
+    customPdfLoader?: () => Promise<GeneratedPdfResult>;
+}
+
+/**
+ * Generates the LR PDF and shares BOTH the PDF file and dispatch details via WhatsApp.
+ * - On Mobile / Web Share Level 2 devices: opens native share sheet with the PDF + text attached.
+ * - On Desktop / unsupported browsers: downloads the PDF automatically and opens WhatsApp with full details.
+ */
+export const shareLRWithPdfOnWhatsApp = async ({
+    lr,
+    companyDetails,
+    targetPhone,
+    customText,
+    customPdfLoader,
+}: ShareLRWhatsAppOptions): Promise<{ method: 'native-share' | 'download-and-whatsapp' | 'cancelled'; filename: string }> => {
+    const message = customText || formatLRWhatsAppText(lr, companyDetails);
+    const pdfResult = customPdfLoader
+        ? await customPdfLoader()
+        : await generateLRDetailsPdfFile(lr, companyDetails);
+
+    const { file, blob, filename } = pdfResult;
+
+    // 1. Try native Web Share API with PDF file attachment (works on Android, iOS, & supported browsers)
+    if (typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+        try {
+            const canShareFiles = typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] });
+            if (canShareFiles) {
+                await navigator.share({
+                    title: `LR #${lr.lrNo || 'Receipt'} - ${companyDetails?.name || 'BiltyBook'}`,
+                    text: message,
+                    files: [file],
+                });
+                return { method: 'native-share', filename };
+            }
+        } catch (err: any) {
+            if (err?.name === 'AbortError') {
+                return { method: 'cancelled', filename };
+            }
+            console.warn('Web Share with PDF fell back to download + WhatsApp URL:', err);
+        }
+    }
+
+    // 2. Desktop / fallback: auto-download LR PDF file + open WhatsApp with full details
+    try {
+        const blobUrl = URL.createObjectURL(blob);
+        const link = document.createElement('a');
+        link.href = blobUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        setTimeout(() => {
+            if (document.body.contains(link)) {
+                document.body.removeChild(link);
+            }
+            URL.revokeObjectURL(blobUrl);
+        }, 1500);
+    } catch (dlErr) {
+        console.warn('Auto-download PDF before WhatsApp warning:', dlErr);
+    }
+
+    openWhatsAppDirect(message, targetPhone);
+    return { method: 'download-and-whatsapp', filename };
 };
 

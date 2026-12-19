@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { LorryReceipt, View } from '../types';
-import { formatLRWhatsAppText, openWhatsAppDirect } from '../utils/whatsapp';
+import { shareLRWithPdfOnWhatsApp } from '../utils/whatsapp';
 
 interface MobileDashboardProps {
     lorryReceipts: LorryReceipt[];
@@ -41,6 +41,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
     const [isFrameMode, setIsFrameMode] = useState(false);
     const [isQuickCreateOpen, setIsQuickCreateOpen] = useState(false);
     const [accountSubTab, setAccountSubTab] = useState<'overview' | 'unbilled' | 'invoices'>('overview');
+    const [sharingLRNo, setSharingLRNo] = useState<string | null>(null);
 
     const showToast = (msg: string) => {
         setToastMessage(msg);
@@ -1024,15 +1025,32 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                                 </button>
                                                 <button
                                                     type="button"
-                                                    onClick={() => {
+                                                    disabled={sharingLRNo === lr.lrNo}
+                                                    onClick={async () => {
                                                         const targetPhone = lr.consignee?.contact || lr.consignor?.contact || lr.driverContact || (lr.charges as any)?.driverContact || '';
-                                                        const text = formatLRWhatsAppText(lr, companyDetails);
-                                                        openWhatsAppDirect(text, targetPhone);
-                                                        showToast(`Opening WhatsApp for LR #${lr.lrNo}...`);
+                                                        setSharingLRNo(lr.lrNo);
+                                                        showToast(`Preparing PDF & WhatsApp for LR #${lr.lrNo}...`);
+                                                        try {
+                                                            const res = await shareLRWithPdfOnWhatsApp({
+                                                                lr,
+                                                                companyDetails,
+                                                                targetPhone,
+                                                            });
+                                                            if (res.method === 'native-share') {
+                                                                showToast(`LR #${lr.lrNo} PDF & details ready in WhatsApp!`);
+                                                            } else if (res.method === 'download-and-whatsapp') {
+                                                                showToast(`PDF (${res.filename}) downloaded! Attach in WhatsApp chat.`);
+                                                            }
+                                                        } catch (err) {
+                                                            console.error('Mobile WhatsApp PDF share error:', err);
+                                                            showToast(`Could not share LR #${lr.lrNo} PDF.`);
+                                                        } finally {
+                                                            setSharingLRNo(null);
+                                                        }
                                                     }}
-                                                    className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold text-xs hover:bg-emerald-100 active:scale-95 transition-transform cursor-pointer"
+                                                    className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold text-xs hover:bg-emerald-100 active:scale-95 transition-transform cursor-pointer disabled:opacity-50"
                                                 >
-                                                    WhatsApp
+                                                    {sharingLRNo === lr.lrNo ? 'Sending...' : 'WhatsApp PDF'}
                                                 </button>
                                             </div>
                                         </div>

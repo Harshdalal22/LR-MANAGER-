@@ -174,12 +174,12 @@ const Header: React.FC<HeaderProps> = ({
                         </div>
                     )}
                     <h1 className="text-sm sm:text-lg md:text-xl font-black italic tracking-tight text-slate-900 truncate font-serif group-hover:text-blue-700 transition-colors">
-                        {companyDetails.name || 'SSK Cargo Services Pvt'}
+                        {companyDetails.name || 'BiltyBook'}
                     </h1>
                 </button>
 
                 {/* Right Actions & User Controls */}
-                <div className="flex items-center gap-2 sm:gap-3 shrink-0">
+                <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
                     {/* Role Tag */}
                     {!isOperator && companyDetails.rbacEnabled && (
                         <div className="flex items-center bg-white rounded-xl p-1 border border-slate-200 shadow-xs">
@@ -210,17 +210,17 @@ const Header: React.FC<HeaderProps> = ({
                     )}
 
                     {/* Notification Bell */}
-                    <button className="p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-blue-600 shadow-xs transition-colors" title="Notifications">
+                    <button className="hidden sm:inline-flex p-2 rounded-xl bg-white border border-slate-200 text-slate-600 hover:text-blue-600 shadow-xs transition-colors" title="Notifications">
                         <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                         </svg>
                     </button>
 
                     {/* 3D Language Switcher Pill */}
-                    <div className="flex items-center bg-slate-200/90 p-1 rounded-2xl border border-slate-300 shadow-inner">
+                    <div className="flex items-center bg-slate-200/90 p-0.5 sm:p-1 rounded-xl sm:rounded-2xl border border-slate-300 shadow-inner">
                         <button
                             onClick={() => setLanguage('en')}
-                            className={`px-2.5 py-1 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                            className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black transition-all cursor-pointer ${
                                 language === 'en'
                                     ? 'bg-gradient-to-b from-blue-500 to-indigo-700 text-white shadow-[0_2px_6px_rgba(59,130,246,0.5),inset_0_1px_1px_rgba(255,255,255,0.45)] scale-105'
                                     : 'text-slate-600 hover:text-slate-900 font-bold'
@@ -231,7 +231,7 @@ const Header: React.FC<HeaderProps> = ({
                         </button>
                         <button
                             onClick={() => setLanguage('hi')}
-                            className={`px-2.5 py-1 rounded-xl text-xs font-black transition-all cursor-pointer ${
+                            className={`px-2 py-0.5 sm:px-2.5 sm:py-1 rounded-lg sm:rounded-xl text-[11px] sm:text-xs font-black transition-all cursor-pointer ${
                                 language === 'hi'
                                     ? 'bg-gradient-to-b from-blue-500 to-indigo-700 text-white shadow-[0_2px_6px_rgba(59,130,246,0.5),inset_0_1px_1px_rgba(255,255,255,0.45)] scale-105'
                                     : 'text-slate-600 hover:text-slate-900 font-bold'

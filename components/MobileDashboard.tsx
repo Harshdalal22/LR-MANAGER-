@@ -192,10 +192,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             const ts = lr.status_updated_at || lr.date || '';
             items.push({
                 id: `m-lr-${lr.lrNo}-${idx}`,
-                icon: 'ðŸ“„',
+                icon: '📄',
                 iconBg: 'bg-blue-100 text-blue-600',
                 title: `LR #${lr.lrNo} (${lr.status})`,
-                subtitle: `${lr.consignor?.name || 'Consignor'} (${lr.fromPlace || 'Origin'} â†’ ${lr.toPlace || 'Dest'}) â€¢ â‚¹${val.toLocaleString('en-IN')}`,
+                subtitle: `${lr.consignor?.name || 'Consignor'} (${lr.fromPlace || 'Origin'} → ${lr.toPlace || 'Dest'}) • ₹${val.toLocaleString('en-IN')}`,
                 timeLabel: formatRelDate(ts),
                 sortTime: ts ? (new Date(ts).getTime() || (1000 - idx)) : (1000 - idx),
                 onClick: () => onEditLR(lr.lrNo),
@@ -207,10 +207,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             const ts = latestInv.freightBillDate || latestInv.date || '';
             items.push({
                 id: `m-inv-${latestInv.lrNo}`,
-                icon: 'ðŸ§¾',
+                icon: '🧾',
                 iconBg: 'bg-purple-100 text-purple-600',
                 title: `Invoice ${latestInv.freightBillNo || latestInv.invoiceNo || `#${latestInv.lrNo}`}`,
-                subtitle: `Billed for LR #${latestInv.lrNo} â€¢ â‚¹${getLRValue(latestInv).toLocaleString('en-IN')}`,
+                subtitle: `Billed for LR #${latestInv.lrNo} • ₹${getLRValue(latestInv).toLocaleString('en-IN')}`,
                 timeLabel: formatRelDate(ts),
                 sortTime: ts ? (new Date(ts).getTime() || 500) : 500,
                 onClick: () => setCurrentView('invoices'),
@@ -221,7 +221,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             const p = savedParties[0];
             items.push({
                 id: `m-party-${p.id || p.name}`,
-                icon: 'ðŸ‘¤',
+                icon: '👤',
                 iconBg: 'bg-emerald-100 text-emerald-600',
                 title: 'Party Added',
                 subtitle: `${p.name}${p.gst ? ` (GST: ${p.gst})` : p.city ? ` (${p.city})` : ''}`,
@@ -235,10 +235,10 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
             const tr = savedTrucks[0];
             items.push({
                 id: `m-truck-${tr.id || tr.truckNo}`,
-                icon: 'ðŸšš',
+                icon: '🚚',
                 iconBg: 'bg-amber-100 text-amber-600',
                 title: 'Truck in Fleet',
-                subtitle: `${tr.truckNo}${tr.truckType ? ` â€¢ ${tr.truckType}` : ''}`,
+                subtitle: `${tr.truckNo}${tr.truckType ? ` • ${tr.truckType}` : ''}`,
                 timeLabel: tr.status || 'Active',
                 sortTime: 100,
                 onClick: () => setCurrentView('garage'),
@@ -289,19 +289,29 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
         });
     }, [lorryReceipts, lrFilter, searchQuery]);
 
-    // Format currency in Indian standard (0 shows â‚¹ 0)
+    // Dynamic Indian Financial Year (Apr - Mar)
+    const currentFYLabel = useMemo(() => {
+        const now = new Date();
+        const startYear = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
+        const endShort = String((startYear + 1) % 100).padStart(2, '0');
+        return `FY ${startYear}-${endShort}`;
+    }, []);
+
+    // Format currency in Indian standard (0 shows ₹ 0)
     const formatINR = (val: number) => {
-        return 'â‚¹ ' + (Number(val) || 0).toLocaleString('en-IN');
+        return '₹ ' + (Number(val) || 0).toLocaleString('en-IN');
     };
 
+    const totalAlertsCount = pendingPODCount + expiringFitnessCount + dueInsuranceCount;
+
     return (
-        <div className={`w-full min-h-screen bg-slate-100 text-slate-800 antialiased font-sans selection:bg-blue-500 selection:text-white pb-24 ${isFrameMode ? 'max-w-[430px] mx-auto my-5 rounded-[40px] shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35),0_0_0_12px_#1e293b] h-[90vh] overflow-y-auto' : 'max-w-md mx-auto shadow-2xl relative flex flex-col'}`}>
+        <div className={`w-full min-h-screen bg-slate-100 text-slate-800 antialiased font-sans selection:bg-blue-500 selection:text-white pb-24 ${isFrameMode ? 'max-w-[430px] mx-auto my-5 rounded-[40px] shadow-[0_25px_50px_-12px_rgba(0,0,0,0.35),0_0_0_12px_#1e293b] h-[90vh] overflow-y-auto' : 'max-w-xl mx-auto shadow-2xl relative flex flex-col'}`}>
 
             {/* ========================================================================= */}
             {/* HEADER (Sticky top dark header with Avatar, Search, Notifications, Settings) */}
             {/* ========================================================================= */}
-            <header className="sticky top-0 z-40 bg-slate-900 text-white px-5 pt-4 pb-4 rounded-b-2xl shadow-lg">
-                <div className="flex items-center justify-between">
+            <header className="sticky top-0 z-40 bg-slate-900 text-white px-4 sm:px-5 pt-[calc(env(safe-area-inset-top,0px)+1rem)] pb-4 rounded-b-2xl shadow-lg">
+                <div className="flex items-center justify-between gap-2">
                     <button
                         type="button"
                         onClick={() => {
@@ -309,28 +319,28 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             window.scrollTo({ top: 0, behavior: 'smooth' });
                         }}
                         title="Go to Home Screen"
-                        className="flex items-center space-x-3 text-left cursor-pointer group hover:opacity-90 active:scale-[0.98] transition-all focus:outline-none"
+                        className="flex items-center space-x-2.5 flex-1 min-w-0 text-left cursor-pointer group hover:opacity-90 active:scale-[0.98] transition-all focus:outline-none"
                     >
                         {/* Avatar / Company Logo */}
-                        <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-md text-sm overflow-hidden group-hover:scale-105 transition-transform">
+                        <div className="w-10 h-10 shrink-0 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center font-bold text-white shadow-md text-sm overflow-hidden group-hover:scale-105 transition-transform">
                             {companyDetails?.logoUrl ? (
                                 <img src={companyDetails.logoUrl} alt="Logo" className="w-full h-full object-cover rounded-full" />
                             ) : (
                                 <span>{companyInitial}</span>
                             )}
                         </div>
-                        <div>
+                        <div className="min-w-0 flex-1">
                             <div className="text-xs text-slate-400 font-medium flex items-center gap-1.5">
-                                <span>BiltyBook.online</span>
+                                <span>BiltyBook.com</span>
                                 <span className="inline-block w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                             </div>
-                            <h1 className="text-sm sm:text-base font-bold tracking-tight text-white flex items-center gap-1 truncate max-w-[200px]">
+                            <h1 className="text-sm sm:text-base font-bold tracking-tight text-white truncate">
                                 {greeting}
                             </h1>
                         </div>
                     </button>
 
-                    <div className="flex items-center space-x-2">
+                    <div className="flex items-center space-x-1.5 sm:space-x-2 shrink-0">
                         {/* Frame View Toggle (Desktop helper) */}
                         <button
                             type="button"
@@ -346,22 +356,35 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                         {/* Notifications */}
                         <button
                             type="button"
-                            onClick={() => showToast(pendingPODCount > 0 ? `You have ${pendingPODCount} pending POD upload${pendingPODCount > 1 ? 's' : ''} to review.` : 'All caught up! No pending PODs.')} 
-                            className="relative p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition"
+                            onClick={() => {
+                                if (pendingPODCount > 0) {
+                                    setActiveTab('lrs');
+                                    setLrFilter('pod_pending');
+                                    showToast(`${pendingPODCount} pending POD upload${pendingPODCount > 1 ? 's' : ''} to review.`);
+                                } else if (expiringFitnessCount + dueInsuranceCount > 0) {
+                                    setActiveTab('garage');
+                                    showToast(`${expiringFitnessCount + dueInsuranceCount} truck compliance alert(s) to check.`);
+                                } else {
+                                    showToast('All caught up! No pending PODs or expiry alerts.');
+                                }
+                            }}
+                            className="relative p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition cursor-pointer"
+                            title="Notifications"
                         >
                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
                             </svg>
-                            {pendingPODCount > 0 && (
+                            {totalAlertsCount > 0 && (
                                 <span className="absolute top-1.5 right-1.5 w-2.5 h-2.5 bg-rose-500 rounded-full border-2 border-slate-900" />
                             )}
                         </button>
 
-                        {/* Settings Button */}
+                        {/* Settings / Profile Button */}
                         <button
                             type="button"
                             onClick={() => setActiveTab('profile')}
-                            className="p-2 rounded-xl bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700 transition"
+                            className={`p-2 rounded-xl transition cursor-pointer ${activeTab === 'profile' ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-300 hover:text-white hover:bg-slate-700'}`}
+                            title="Profile & Settings"
                         >
                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z" />
@@ -454,7 +477,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         {totalLRs}
                                     </div>
                                     <div className="text-[11px] text-emerald-600 font-medium flex items-center gap-1 mt-0.5">
-                                        <span>â—</span>
+                                        <span>●</span>
                                         <span>{invoicedLRs.length} Invoiced</span>
                                     </div>
                                 </div>
@@ -478,7 +501,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         {inTransitCount}
                                     </div>
                                     <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1 mt-0.5">
-                                        <span>â±</span>
+                                        <span>⏱</span>
                                         <span>{deliveredCount} Delivered</span>
                                     </div>
                                 </div>
@@ -502,7 +525,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         {totalTrucks}
                                     </div>
                                     <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1 mt-0.5">
-                                        <span className="text-emerald-500 font-bold">âœ“</span>
+                                        <span className="text-emerald-500 font-bold">✓</span>
                                         <span>{verifiedTrucks} Verified</span>
                                     </div>
                                 </div>
@@ -526,7 +549,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         {totalParties}
                                     </div>
                                     <div className="text-[11px] text-slate-400 font-medium flex items-center gap-1 mt-0.5">
-                                        <span>ðŸ¢</span>
+                                        <span>🏢</span>
                                         <span>Suppliers & Clients</span>
                                     </div>
                                 </div>
@@ -557,13 +580,13 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         </div>
                                     </div>
                                     <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center group-hover:translate-x-1 transition">
-                                        <span className="font-bold text-xs">âž”</span>
+                                        <span className="font-bold text-xs">➔</span>
                                     </div>
                                 </div>
                                 <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-1.5">
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Create LR</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">LR Register</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Digital POD</span>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); onAddNew(); }} className="px-2.5 py-1 rounded-md bg-white/20 hover:bg-white/30 text-[10px] font-bold cursor-pointer">+ Create LR</button>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setActiveTab('lrs'); }} className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[10px] font-medium cursor-pointer">LR Register</button>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setActiveTab('lrs'); setLrFilter('pod_pending'); }} className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[10px] font-medium cursor-pointer">Digital POD</button>
                                 </div>
                             </div>
 
@@ -585,13 +608,13 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         </div>
                                     </div>
                                     <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center group-hover:translate-x-1 transition">
-                                        <span className="font-bold text-xs">âž”</span>
+                                        <span className="font-bold text-xs">➔</span>
                                     </div>
                                 </div>
                                 <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-1.5">
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">+ Add Party</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">+ Add Truck</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Driver Master</span>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setCurrentView('parties'); }} className="px-2.5 py-1 rounded-md bg-white/20 hover:bg-white/30 text-[10px] font-bold cursor-pointer">+ Add Party</button>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setCurrentView('trucks'); }} className="px-2.5 py-1 rounded-md bg-white/20 hover:bg-white/30 text-[10px] font-bold cursor-pointer">+ Add Truck</button>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setCurrentView('booking-register'); }} className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[10px] font-medium cursor-pointer">Bookings</button>
                                 </div>
                             </div>
 
@@ -618,19 +641,16 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         </div>
                                     </div>
                                     <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center group-hover:translate-x-1 transition">
-                                        <span className="font-bold text-xs">âž”</span>
+                                        <span className="font-bold text-xs">➔</span>
                                     </div>
                                 </div>
                                 <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-1.5">
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Ledger</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Freight Bill</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">GST Summary</span>
                                     <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); setCurrentView('invoices'); }}
                                         className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[10px] font-bold flex items-center gap-1 active:scale-95 transition cursor-pointer"
                                     >
-                                        <span>ðŸ“„</span>
+                                        <span>📄</span>
                                         <span>+ Create Invoice</span>
                                     </button>
                                     <button
@@ -638,20 +658,20 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         onClick={(e) => { e.stopPropagation(); setCurrentView('accounting'); }}
                                         className="px-2.5 py-1 rounded-lg bg-white/20 hover:bg-white/30 text-white text-[10px] font-bold flex items-center gap-1 active:scale-95 transition cursor-pointer"
                                     >
-                                        <span>ðŸ’³</span>
+                                        <span>💳</span>
                                         <span>Payments</span>
                                     </button>
                                     <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); setCurrentView('accounting'); }}
-                                        className="px-2 py-0.5 rounded-md bg-white/10 text-white/90 text-[10px] font-medium hover:bg-white/20 transition cursor-pointer"
+                                        className="px-2.5 py-1 rounded-md bg-white/15 text-white/95 text-[10px] font-medium hover:bg-white/25 transition cursor-pointer"
                                     >
                                         Party Ledger
                                     </button>
                                     <button
                                         type="button"
                                         onClick={(e) => { e.stopPropagation(); setCurrentView('accounting'); }}
-                                        className="px-2 py-0.5 rounded-md bg-white/10 text-white/90 text-[10px] font-medium hover:bg-white/20 transition cursor-pointer"
+                                        className="px-2.5 py-1 rounded-md bg-white/15 text-white/95 text-[10px] font-medium hover:bg-white/25 transition cursor-pointer"
                                     >
                                         GST Summary
                                     </button>
@@ -681,13 +701,13 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         </div>
                                     </div>
                                     <div className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center group-hover:translate-x-1 transition">
-                                        <span className="font-bold text-xs">âž”</span>
+                                        <span className="font-bold text-xs">➔</span>
                                     </div>
                                 </div>
                                 <div className="mt-3 pt-3 border-t border-white/10 flex flex-wrap gap-1.5">
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Garage Log</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">RC & FASTag</span>
-                                    <span className="px-2 py-0.5 rounded-md bg-white/15 text-[10px] font-medium">Fuel Expenses</span>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setCurrentView('garage'); }} className="px-2.5 py-1 rounded-md bg-white/20 hover:bg-white/30 text-[10px] font-bold cursor-pointer">Garage Log</button>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setCurrentView('garage'); }} className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[10px] font-medium cursor-pointer">RC & FASTag</button>
+                                    <button type="button" onClick={(e) => { e.stopPropagation(); setCurrentView('garage'); }} className="px-2.5 py-1 rounded-md bg-white/15 hover:bg-white/25 text-[10px] font-medium cursor-pointer">Fuel Expenses</button>
                                 </div>
                             </div>
                         </div>
@@ -706,7 +726,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     onClick={() => setCurrentView('invoices')}
                                     className="flex-none bg-gradient-to-r from-indigo-600 to-purple-600 text-white hover:from-indigo-700 hover:to-purple-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer ring-1 ring-indigo-400/30"
                                 >
-                                    <span className="font-bold">ðŸ“„+</span>
+                                    <span className="font-bold">📄+</span>
                                     <span>Create Invoice</span>
                                 </button>
                                 <button
@@ -714,7 +734,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     onClick={() => setCurrentView('accounting')}
                                     className="flex-none bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
-                                    <span>ðŸ’³</span>
+                                    <span>💳</span>
                                     <span>Record Payment</span>
                                 </button>
                                 <button
@@ -728,17 +748,25 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 <button
                                     type="button"
                                     onClick={() => setCurrentView('parties')}
-                                    className="flex-none bg-emerald-600 text-white hover:bg-emerald-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
+                                    className="flex-none bg-teal-600 text-white hover:bg-teal-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
-                                    <span>ðŸ‘¤+</span>
+                                    <span>👤+</span>
                                     <span>Add Party</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCurrentView('trucks')}
+                                    className="flex-none bg-orange-600 text-white hover:bg-orange-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
+                                >
+                                    <span>🚚+</span>
+                                    <span>Add Truck</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => onOpenSettings ? onOpenSettings() : setCurrentView('data-management')}
                                     className="flex-none bg-amber-600 text-white hover:bg-amber-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
-                                    <span>ðŸ›ï¸</span>
+                                    <span>🏛️</span>
                                     <span>Add Bank</span>
                                 </button>
                                 <button
@@ -746,15 +774,23 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     onClick={() => setCurrentView('booking-register')}
                                     className="flex-none bg-purple-600 text-white hover:bg-purple-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
-                                    <span>ðŸ“…</span>
+                                    <span>📅</span>
                                     <span>New Booking</span>
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={() => setCurrentView('vehicle-hiring')}
+                                    className="flex-none bg-cyan-600 text-white hover:bg-cyan-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
+                                >
+                                    <span>📋</span>
+                                    <span>Vehicle Hiring</span>
                                 </button>
                                 <button
                                     type="button"
                                     onClick={() => setCurrentView('reports')}
                                     className="flex-none bg-slate-800 text-white hover:bg-slate-700 text-xs font-semibold px-3.5 py-2.5 rounded-xl shadow-sm flex items-center space-x-1.5 transition active:scale-95 cursor-pointer"
                                 >
-                                    <span>ðŸ“Š</span>
+                                    <span>📊</span>
                                     <span>View Reports</span>
                                 </button>
                             </div>
@@ -814,7 +850,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                         <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm space-y-3">
                             <div className="flex items-center justify-between">
                                 <h3 className="font-bold text-sm text-slate-800 flex items-center gap-1.5">
-                                    <span className="text-blue-600 text-xs">â±</span>
+                                    <span className="text-blue-600 text-xs">⏱</span>
                                     <span>Recent Activity</span>
                                 </h3>
                                 <button
@@ -951,31 +987,38 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                         <div className="grid grid-cols-2 gap-2 text-xs">
                                             <div>
                                                 <span className="text-slate-400 block text-[10px]">CONSIGNOR</span>
-                                                <span className="font-semibold text-slate-800 truncate block">{lr.consignor?.name || 'â€”'}</span>
+                                                <span className="font-semibold text-slate-800 truncate block">{lr.consignor?.name || '—'}</span>
                                             </div>
                                             <div>
                                                 <span className="text-slate-400 block text-[10px]">CONSIGNEE</span>
-                                                <span className="font-semibold text-slate-800 truncate block">{lr.consignee?.name || 'â€”'}</span>
+                                                <span className="font-semibold text-slate-800 truncate block">{lr.consignee?.name || '—'}</span>
                                             </div>
                                             <div>
                                                 <span className="text-slate-400 block text-[10px]">ROUTE</span>
-                                                <span className="font-semibold text-slate-800">{lr.fromPlace} âž” {lr.toPlace}</span>
+                                                <span className="font-semibold text-slate-800">{lr.fromPlace} ➔ {lr.toPlace}</span>
                                             </div>
                                             <div>
                                                 <span className="text-slate-400 block text-[10px]">VEHICLE NO.</span>
-                                                <span className="font-semibold text-slate-800 font-mono">{lr.truckNo || 'â€”'}</span>
+                                                <span className="font-semibold text-slate-800 font-mono">{lr.truckNo || '—'}</span>
                                             </div>
                                         </div>
 
-                                        <div className="pt-2 border-t border-slate-100 flex items-center justify-between">
-                                            <span className="text-xs font-bold text-slate-800">
-                                                Freight: â‚¹{Number(lr.freight || 0).toLocaleString('en-IN')}
-                                            </span>
+                                        <div className="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                                            <div className="flex items-center gap-1.5">
+                                                <span className="text-xs font-bold text-slate-800">
+                                                    Freight: ₹{getLRValue(lr).toLocaleString('en-IN')}
+                                                </span>
+                                                {lr.isInvoiceGenerated && (
+                                                    <span className="text-[10px] font-bold bg-indigo-50 text-indigo-700 px-1.5 py-0.5 rounded-md">
+                                                        Billed
+                                                    </span>
+                                                )}
+                                            </div>
                                             <div className="flex items-center space-x-2">
                                                 <button
                                                     type="button"
                                                     onClick={() => onEditLR(lr.lrNo)}
-                                                    className="p-1.5 text-slate-500 hover:text-blue-600 text-xs font-medium"
+                                                    className="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:text-blue-600 text-xs font-semibold cursor-pointer"
                                                 >
                                                     Edit
                                                 </button>
@@ -987,7 +1030,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                                         openWhatsAppDirect(text, targetPhone);
                                                         showToast(`Opening WhatsApp for LR #${lr.lrNo}...`);
                                                     }}
-                                                    className="p-1.5 text-emerald-600 font-bold text-xs hover:text-emerald-700 active:scale-95 transition-transform"
+                                                    className="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-bold text-xs hover:bg-emerald-100 active:scale-95 transition-transform cursor-pointer"
                                                 >
                                                     WhatsApp
                                                 </button>
@@ -996,9 +1039,24 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     </div>
                                 ))
                             ) : (
-                                <div className="bg-white p-8 rounded-2xl text-center text-slate-400 text-xs">
-                                    No LRs found for this filter.
+                                <div className="bg-white p-8 rounded-2xl text-center text-slate-400 text-xs space-y-2">
+                                    <p>No LRs found for this filter.</p>
+                                    {searchQuery && (
+                                        <button type="button" onClick={() => setSearchQuery('')} className="text-blue-600 font-bold hover:underline">
+                                            Clear Search
+                                        </button>
+                                    )}
                                 </div>
+                            )}
+
+                            {filteredLRs.length > 15 && (
+                                <button
+                                    type="button"
+                                    onClick={onViewList}
+                                    className="w-full py-2.5 rounded-xl bg-white border border-slate-200 text-blue-600 font-bold text-xs hover:bg-blue-50 transition cursor-pointer shadow-xs"
+                                >
+                                    View All {filteredLRs.length} LRs in Full Register ➔
+                                </button>
                             )}
                         </div>
                     </div>
@@ -1032,7 +1090,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     Fleet Studio
                                 </span>
                                 <span className="text-xs text-slate-300 flex items-center gap-1 group-hover:text-white transition-colors">
-                                    Full Garage â†’
+                                    Full Garage →
                                 </span>
                             </div>
                             <div className="relative py-2 flex items-center justify-center">
@@ -1051,7 +1109,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </div>
                             <div className="flex items-center justify-between text-xs pt-2 border-t border-slate-700/60">
                                 <span className="font-bold text-slate-200">Heavy Commercial Delivery Vehicle</span>
-                                <span className="text-emerald-400 font-mono font-bold text-[11px]">â— Studio Ready</span>
+                                <span className="text-emerald-400 font-mono font-bold text-[11px]">● Studio Ready</span>
                             </div>
                         </div>
 
@@ -1074,7 +1132,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 {expiringFitnessCount > 0 && (
                                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-xs">
                                         <div className="flex items-center space-x-2">
-                                            <span className="text-amber-600 font-bold">âš ï¸</span>
+                                            <span className="text-amber-600 font-bold">⚠️</span>
                                             <span className="font-medium text-amber-900">
                                                 {expiringFitnessCount} Fitness Certificate{expiringFitnessCount > 1 ? 's' : ''} Due/Expiring
                                             </span>
@@ -1091,7 +1149,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 {dueInsuranceCount > 0 && (
                                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-xs">
                                         <div className="flex items-center space-x-2">
-                                            <span className="text-rose-600 font-bold">ðŸ›¡ï¸</span>
+                                            <span className="text-rose-600 font-bold">🛡️</span>
                                             <span className="font-medium text-rose-900">
                                                 {dueInsuranceCount} Insurance Polic{dueInsuranceCount > 1 ? 'ies' : 'y'} Due/Expiring
                                             </span>
@@ -1108,9 +1166,9 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                 {expiringFitnessCount === 0 && dueInsuranceCount === 0 && (
                                     <div className="flex items-center justify-between p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-xs">
                                         <div className="flex items-center space-x-2">
-                                            <span className="text-emerald-600 font-bold">âœ“</span>
+                                            <span className="text-emerald-600 font-bold">✓</span>
                                             <span className="font-medium text-emerald-900">
-                                                {totalTrucks === 0 ? 'No trucks added yet â€” add your first truck' : 'All fleet documents up to date'}
+                                                {totalTrucks === 0 ? 'No trucks added yet — add your first truck' : 'All fleet documents up to date'}
                                             </span>
                                         </div>
                                         <button 
@@ -1123,6 +1181,60 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     </div>
                                 )}
                             </div>
+                        </div>
+
+                        {/* Live Fleet Vehicle List */}
+                        <div className="bg-white rounded-2xl p-4 border border-slate-200/80 shadow-sm space-y-3">
+                            <div className="flex items-center justify-between">
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-400">
+                                    Your Fleet ({totalTrucks})
+                                </h3>
+                                <button
+                                    type="button"
+                                    onClick={() => setCurrentView('garage')}
+                                    className="text-xs font-bold text-orange-600 hover:underline cursor-pointer"
+                                >
+                                    Manage All ➔
+                                </button>
+                            </div>
+                            {savedTrucks && savedTrucks.length > 0 ? (
+                                <div className="space-y-2">
+                                    {savedTrucks.slice(0, 6).map((tr: any, idx: number) => (
+                                        <div
+                                            key={tr.id || tr.truckNo || idx}
+                                            onClick={() => setCurrentView('garage')}
+                                            className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-100 hover:border-orange-300 transition cursor-pointer"
+                                        >
+                                            <div className="min-w-0">
+                                                <p className="text-xs font-black text-slate-800 font-mono truncate">
+                                                    {tr.truckNo}
+                                                </p>
+                                                <p className="text-[11px] text-slate-500 truncate">
+                                                    {tr.truckType || 'Commercial Vehicle'}{tr.driverName ? ` • ${tr.driverName}` : ''}
+                                                </p>
+                                            </div>
+                                            <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full shrink-0 ${
+                                                tr.status === 'In Garage' || tr.status === 'Maintenance'
+                                                    ? 'bg-amber-100 text-amber-800'
+                                                    : 'bg-emerald-100 text-emerald-700'
+                                            }`}>
+                                                {tr.status || 'Active'}
+                                            </span>
+                                        </div>
+                                    ))}
+                                </div>
+                            ) : (
+                                <div className="text-center py-4 space-y-2">
+                                    <p className="text-xs text-slate-400">No vehicles registered yet.</p>
+                                    <button
+                                        type="button"
+                                        onClick={() => setCurrentView('trucks')}
+                                        className="px-3.5 py-2 rounded-xl bg-orange-600 text-white text-xs font-bold cursor-pointer"
+                                    >
+                                        + Register First Truck
+                                    </button>
+                                </div>
+                            )}
                         </div>
                     </div>
                 )}
@@ -1170,7 +1282,7 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     <span>Billing & Revenue Summary</span>
                                 </span>
                                 <span className="text-[10px] bg-white/10 px-2 py-0.5 rounded-full text-indigo-200">
-                                    FY 2026-27
+                                    {currentFYLabel}
                                 </span>
                             </div>
 
@@ -1311,6 +1423,49 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             </button>
                         </div>
 
+                        {/* Subtab Content: Overview Summary & Full Accounting Link */}
+                        {accountSubTab === 'overview' && (
+                            <div className="space-y-2.5">
+                                <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-xs space-y-3">
+                                    <div className="flex items-center justify-between">
+                                        <div>
+                                            <p className="text-xs font-bold text-slate-800">Billed vs Unbilled Summary</p>
+                                            <p className="text-[11px] text-slate-500">Real-time ledger & GST billing status</p>
+                                        </div>
+                                        <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700">
+                                            {invoicedLRs.length}/{totalLRs} Billed
+                                        </span>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2.5 text-xs">
+                                        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-100">
+                                            <span className="text-[10px] font-bold text-emerald-700 uppercase block">Invoiced Freight</span>
+                                            <span className="text-sm font-black text-emerald-900 mt-0.5 block">{formatINR(invoicedFreight)}</span>
+                                        </div>
+                                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-100">
+                                            <span className="text-[10px] font-bold text-amber-700 uppercase block">Pending Billing</span>
+                                            <span className="text-sm font-black text-amber-900 mt-0.5 block">{formatINR(unbilledFreight)}</span>
+                                        </div>
+                                    </div>
+                                    <div className="grid grid-cols-2 gap-2 pt-1">
+                                        <button
+                                            type="button"
+                                            onClick={() => setCurrentView('accounting')}
+                                            className="py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition cursor-pointer"
+                                        >
+                                            Full Accounting & Excel/PDF ➔
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setCurrentView('vouchers')}
+                                            className="py-2.5 px-3 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold transition cursor-pointer"
+                                        >
+                                            Expense Vouchers ➔
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
                         {/* Subtab Content: Unbilled LRs list with 1-click Invoice Action */}
                         {accountSubTab === 'unbilled' && (
                             <div className="space-y-2">
@@ -1415,8 +1570,12 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                 {activeTab === 'profile' && (
                     <div className="space-y-4 animate-fadeIn">
                         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm text-center space-y-3">
-                            <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-2xl flex items-center justify-center mx-auto shadow-md">
-                                {companyInitial}
+                            <div className="w-16 h-16 rounded-full bg-gradient-to-tr from-blue-600 to-indigo-600 text-white font-bold text-2xl flex items-center justify-center mx-auto shadow-md overflow-hidden">
+                                {companyDetails?.logoUrl ? (
+                                    <img src={companyDetails.logoUrl} alt="Company Logo" className="w-full h-full object-cover" />
+                                ) : (
+                                    <span>{companyInitial}</span>
+                                )}
                             </div>
                             <div>
                                 <h3 className="font-bold text-base text-slate-800">
@@ -1483,6 +1642,21 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                                     <span>➔</span>
                                 </button>
                             )}
+                        </div>
+
+                        {/* All Website Modules Shortcut Card */}
+                        <div className="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-2.5">
+                            <h4 className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                                All App Modules
+                            </h4>
+                            <div className="grid grid-cols-2 gap-2 text-xs font-semibold">
+                                <button type="button" onClick={() => setCurrentView('parties')} className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-left cursor-pointer">👤 Parties Master</button>
+                                <button type="button" onClick={() => setCurrentView('trucks')} className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-left cursor-pointer">🚚 Trucks Master</button>
+                                <button type="button" onClick={() => setCurrentView('booking-register')} className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-left cursor-pointer">📅 Booking Register</button>
+                                <button type="button" onClick={() => setCurrentView('vehicle-hiring')} className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-left cursor-pointer">📋 Vehicle Hiring</button>
+                                <button type="button" onClick={() => setCurrentView('reports')} className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-left cursor-pointer">📊 Analytics & Reports</button>
+                                <button type="button" onClick={() => setCurrentView('vouchers')} className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100 text-slate-700 text-left cursor-pointer">🧾 Expense Vouchers</button>
+                            </div>
                         </div>
                     </div>
                 )}
@@ -1629,14 +1803,44 @@ export const MobileDashboard: React.FC<MobileDashboardProps> = ({
                             <button
                                 type="button"
                                 onClick={() => { setIsQuickCreateOpen(false); setCurrentView('parties'); }}
-                                className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 text-left hover:bg-amber-100 transition active:scale-95 flex flex-col justify-between h-28 cursor-pointer group"
+                                className="p-3.5 rounded-2xl bg-amber-50/80 border border-amber-200/80 text-left hover:bg-amber-100 transition active:scale-95 flex flex-col justify-between h-24 cursor-pointer group"
                             >
-                                <span className="w-10 h-10 rounded-xl bg-amber-600 text-white flex items-center justify-center text-lg shadow-sm group-hover:scale-105 transition-transform">
+                                <span className="w-9 h-9 rounded-xl bg-amber-600 text-white flex items-center justify-center text-base shadow-sm group-hover:scale-105 transition-transform">
                                     👤+
                                 </span>
                                 <div>
                                     <span className="font-black text-amber-950 text-xs block">+ Add Party</span>
                                     <span className="text-[10px] text-amber-700 font-medium">Consignor or Consignee</span>
+                                </div>
+                            </button>
+
+                            {/* 5. Add Truck */}
+                            <button
+                                type="button"
+                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('trucks'); }}
+                                className="p-3.5 rounded-2xl bg-orange-50/80 border border-orange-200/80 text-left hover:bg-orange-100 transition active:scale-95 flex flex-col justify-between h-24 cursor-pointer group"
+                            >
+                                <span className="w-9 h-9 rounded-xl bg-orange-600 text-white flex items-center justify-center text-base shadow-sm group-hover:scale-105 transition-transform">
+                                    🚛
+                                </span>
+                                <div>
+                                    <span className="font-black text-orange-950 text-xs block">+ Add Truck</span>
+                                    <span className="text-[10px] text-orange-700 font-medium">Register fleet vehicle</span>
+                                </div>
+                            </button>
+
+                            {/* 6. New Booking */}
+                            <button
+                                type="button"
+                                onClick={() => { setIsQuickCreateOpen(false); setCurrentView('booking-register'); }}
+                                className="p-3.5 rounded-2xl bg-purple-50/80 border border-purple-200/80 text-left hover:bg-purple-100 transition active:scale-95 flex flex-col justify-between h-24 cursor-pointer group"
+                            >
+                                <span className="w-9 h-9 rounded-xl bg-purple-600 text-white flex items-center justify-center text-base shadow-sm group-hover:scale-105 transition-transform">
+                                    📅
+                                </span>
+                                <div>
+                                    <span className="font-black text-purple-950 text-xs block">New Booking</span>
+                                    <span className="text-[10px] text-purple-700 font-medium">Truck & trip register</span>
                                 </div>
                             </button>
                         </div>

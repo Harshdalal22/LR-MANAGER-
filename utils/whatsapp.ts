@@ -117,9 +117,18 @@ export const shareLRWithPdfOnWhatsApp = async ({
     customPdfLoader,
 }: ShareLRWhatsAppOptions): Promise<{ method: 'native-share' | 'download-and-whatsapp' | 'cancelled'; filename: string }> => {
     const message = customText || formatLRWhatsAppText(lr, companyDetails);
-    const pdfResult = customPdfLoader
-        ? await customPdfLoader()
-        : await generateLRDetailsPdfFile(lr, companyDetails);
+    let pdfResult: GeneratedPdfResult;
+    if (customPdfLoader) {
+        pdfResult = await customPdfLoader();
+    } else {
+        try {
+            const { renderExactLRPreviewPdfFile } = await import('./renderLRPreviewPdf');
+            pdfResult = await renderExactLRPreviewPdfFile(lr, companyDetails);
+        } catch (previewErr) {
+            console.warn('Exact LR preview PDF render fallback to structured PDF:', previewErr);
+            pdfResult = await generateLRDetailsPdfFile(lr, companyDetails);
+        }
+    }
 
     const { file, blob, filename } = pdfResult;
 

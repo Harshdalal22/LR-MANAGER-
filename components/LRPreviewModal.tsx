@@ -1,12 +1,12 @@
 import React, { useRef, forwardRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'react-hot-toast';
-import { jsPDF } from 'jspdf';
+import type { jsPDF } from 'jspdf';
 import html2canvas from 'html2canvas';
 import { LorryReceipt, CompanyDetails } from '../types';
 import { DownloadIcon, WhatsAppIcon, EmailIcon, XIcon, SaveIcon, PrintIcon } from './icons';
 import { shareLRWithPdfOnWhatsApp } from '../utils/whatsapp';
-import { generateLRDetailsPdfFile } from '../utils/lrPdfGenerator';
+import { generateLRDetailsPdfFile, generatePreviewElementPdfFile } from '../utils/lrPdfGenerator';
 
 interface LRPreviewModalProps {
     isOpen: boolean;
@@ -1022,48 +1022,11 @@ ${companyDetails.contact?.[0] ? `Helpline: ${companyDetails.contact[0]}` : ''}`;
 
     // Helper to generate a configured jsPDF instance with the bilty captured on a single page
     const generateBiltyPdfDoc = async (targetEl: HTMLElement): Promise<{ pdf: jsPDF; filename: string }> => {
-        const filename = `LR-${(lr.lrNo || 'RECEIPT').replace(/[/\\?%*:|"<>]/g, '_')}_${activeTemplate}_${copyType.replace(/\s+/g, '_')}_${orientation}.pdf`;
-
-        const pdf = new jsPDF({
-            orientation: orientation,
-            unit: 'mm',
-            format: 'a4',
-            compress: true
+        const { pdf, filename } = await generatePreviewElementPdfFile(targetEl, lr, {
+            activeTemplate,
+            copyType,
+            orientation,
         });
-
-        const pdfW = pdf.internal.pageSize.getWidth();
-        const pdfH = pdf.internal.pageSize.getHeight();
-
-        // Optimized printable margin (3.5mm for full-page portrait coverage)
-        const margin = 3.5;
-        const maxW = pdfW - (margin * 2);
-        const maxH = pdfH - (margin * 2);
-
-        const canvas = await html2canvas(targetEl, {
-            scale: 2.5,
-            useCORS: true,
-            allowTaint: false,
-            logging: false,
-            backgroundColor: '#ffffff',
-            scrollX: 0,
-            scrollY: 0
-        });
-
-        const imgRatio = canvas.width / canvas.height;
-        let renderW = maxW;
-        let renderH = renderW / imgRatio;
-
-        if (renderH > maxH) {
-            renderH = maxH;
-            renderW = renderH * imgRatio;
-        }
-
-        const posX = margin + (maxW - renderW) / 2;
-        const posY = margin + (maxH - renderH) / 2;
-
-        const imgData = canvas.toDataURL('image/jpeg', 0.98);
-        pdf.addImage(imgData, 'JPEG', posX, posY, renderW, renderH, undefined, 'FAST');
-
         return { pdf, filename };
     };
 

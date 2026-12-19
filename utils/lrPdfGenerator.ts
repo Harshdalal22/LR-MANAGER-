@@ -1,9 +1,11 @@
+import type { jsPDF } from 'jspdf';
 import { LorryReceipt, CompanyDetails } from '../types';
 
 export interface GeneratedPdfResult {
     blob: Blob;
     file: File;
     filename: string;
+    pdf?: jsPDF;
 }
 
 const fmtNum = (n?: number | null): string => {
@@ -437,5 +439,73 @@ export const generateLRDetailsPdfFile = async (
     const blob = doc.output('blob');
     const file = new File([blob], filename, { type: 'application/pdf' });
 
-    return { blob, file, filename };
+    return { blob, file, filename, pdf: doc };
+};
+
+/**
+ * Captures an exact rendered LRPreviewModal (`LRContent`) DOM element into the exact
+ * single-page A4 Bilty PDF shown in the Preview modal.
+ */
+export const generatePreviewElementPdfFile = async (
+    targetEl: HTMLElement,
+    lr: LorryReceipt,
+    options?: {
+        activeTemplate?: string;
+        copyType?: string;
+        orientation?: 'portrait' | 'landscape';
+    }
+): Promise<GeneratedPdfResult & { pdf: jsPDF }> => {
+    const [{ jsPDF }, html2canvasModule] = await Promise.all([
+        import('jspdf'),
+        import('html2canvas'),
+    ]);
+    const html2canvas = html2canvasModule.default;
+
+    const activeTemplate = options?.activeTemplate || lr.templateStyle || 'modern-gst';
+    const copyType = options?.copyType || lr.copyType || 'CONSIGNOR COPY';
+    const orientation = options?.orientation || 'portrait';
+
+    const filename = `LR-${safeFilePart(lr.lrNo)}_${activeTemplate}_${copyType.replace(/\s+/g, '_')}_${orientation}.pdf`;
+
+    const pdf = new jsPDF({
+        orientation,
+        unit: 'mm',
+        format: 'a4',
+        compress: true,
+    });
+
+    const pdfW = pdf.internal.pageSize.getWidth();
+    const pdfH = pdf.internal.pageSize.getHeight();
+    const margin = 3.5;
+    const maxW = pdfW - margin * 2;
+    const maxH = pdfH - margin * 2;
+
+    const canvas = await html2canvas(targetEl, {
+        scale: 2.5,
+        useCORS: true,
+        allowTaint: false,
+        logging: false,
+        backgroundColor: '#ffffff',
+        scrollX: 0,
+        scrollY: 0,
+    });
+
+    const imgRatio = canvas.width / canvas.height;
+    let renderW = maxW;
+    let renderH = renderW / imgRatio;
+
+    if (renderH > maxH) {
+        renderH = maxH;
+        renderW = renderH * imgRatio;
+    }
+
+    const posX = margin + (maxW - renderW) / 2;
+    const posY = margin + (maxH - renderH) / 2;
+
+    const imgData = canvas.toDataURL('image/jpeg', 0.98);
+    pdf.addImage(imgData, 'JPEG', posX, posY, renderW, renderH, undefined, 'FAST');
+
+    const blob = pdf.output('blob');
+    const file = new File([blob], filename, { type: 'application/pdf' });
+    return { pdf, blob, file, filename };
 };

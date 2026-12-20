@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
 import { toast } from 'react-hot-toast';
 import { OtherBill, OtherBillItem, OtherBillParty } from '../types';
@@ -31,6 +31,7 @@ import {
 } from './icons';
 
 const SEEDED_FLAG_KEY = 'bilty_other_bills_seeded_v1';
+const ACTIVE_DRAFT_KEY = 'bilty_other_bills_active_draft_v1';
 
 const generateUUID = (): string => {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -724,12 +725,159 @@ const OtherBillsPanel: React.FC = () => {
 
     const [editingBill, setEditingBill] = useState<OtherBill | null>(null);
     const [previewBill, setPreviewBill] = useState<OtherBill | null>(null);
+    const [pendingDraft, setPendingDraft] = useState<OtherBill | null>(null);
+    const [autoSaveState, setAutoSaveState] = useState<'idle' | 'saving' | 'saved' | 'draft' | 'error'>('idle');
+    const [lastAutoSavedAt, setLastAutoSavedAt] = useState<string | null>(null);
+
+    const editingBillRef = useRef<OtherBill | null>(null);
+    const hasDirtyChangesRef = useRef(false);
+    const saveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+    const saveSeqRef = useRef(0);
+
+    useEffect(() => {
+        editingBillRef.current = editingBill;
+    }, [editingBill]);
+
+    const writeActiveDraft = (bill: OtherBill | null) => {
+        try {
+            if (bill) {
+                localStorage.setItem(ACTIVE_DRAFT_KEY, JSON.stringify(bill));
+            } else {
+                localStorage.removeItem(ACTIVE_DRAFT_KEY);
+            }
+        } catch (err) {
+            console.warn('Draft backup write failed:', err);
+        }
+    };
+
+    const persistBillSilently = useCallback(async (snapshot: OtherBill) => {
+        const hasMinFields = Boolean(snapshot.invoiceNo?.trim() && snapshot.seller?.name?.trim());
+        if (!hasMinFields) {
+            writeActiveDraft(snapshot);
+            setAutoSaveState('draft');
+            return;
+        }
+
+        const seq = ++saveSeqRef.current;
+        setAutoSaveState('saving');
+        try {
+            const totals = computeOtherBillTotals(snapshot);
+            const payload: OtherBill = {
+                ...snapshot,
+                totalAmount: totals.grandTotal,
+                shipTo: snapshot.shipSameAsBillTo ? { ...snapshot.billTo } : snapshot.shipTo,
+            };
+            // Always keep instant local backup before async DB call
+            writeActiveDraft(payload);
+            const { bill: saved, source } = await saveOtherBill(payload);
+
+            // Ignore stale response if a newer edit already started saving
+            if (seq !== saveSeqRef.current) return;
+
+            setStorageSource(source);
+            setBills((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)]);
+            hasDirtyChangesRef.current = false;
+            writeActiveDraft(null);
+            setAutoSaveState('saved');
+            setLastAutoSavedAt(
+                new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            );
+        } catch (err) {
+            if (seq !== saveSeqRef.current) return;
+            console.warn('Auto-save failed, draft kept locally:', err);
+            writeActiveDraft(snapshot);
+            setAutoSaveState('error');
+        }
+    }, []);
+
+    const openBillInEditor = useCallback((bill: OtherBill, markDirty = false) => {
+        if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+        }
+        hasDirtyChangesRef.current = markDirty;
+        setAutoSaveState(markDirty ? 'saving' : 'idle');
+        setLastAutoSavedAt(null);
+        setPendingDraft(null);
+        setEditingBill(bill);
+    }, []);
+
+    // Debounced auto-save whenever any detail inside editingBill changes
+    useEffect(() => {
+        if (!editingBill || !hasDirtyChangesRef.current) return;
+
+        // Instant local draft backup on every single keystroke/change
+        writeActiveDraft(editingBill);
+
+        if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current);
+        }
+        saveTimerRef.current = setTimeout(() => {
+            saveTimerRef.current = null;
+            persistBillSilently(editingBill);
+        }, 700);
+
+        return () => {
+            if (saveTimerRef.current) {
+                clearTimeout(saveTimerRef.current);
+                saveTimerRef.current = null;
+            }
+        };
+    }, [editingBill, persistBillSilently]);
+
+    // Flush unsaved edits on tab hide, page refresh/close, or component unmount (e.g. switching Admin tabs)
+    useEffect(() => {
+        const flushPending = () => {
+            const current = editingBillRef.current;
+            if (!current || !hasDirtyChangesRef.current) return;
+            writeActiveDraft(current);
+            if (saveTimerRef.current) {
+                clearTimeout(saveTimerRef.current);
+                saveTimerRef.current = null;
+            }
+            if (current.invoiceNo?.trim() && current.seller?.name?.trim()) {
+                const totals = computeOtherBillTotals(current);
+                void saveOtherBill({
+                    ...current,
+                    totalAmount: totals.grandTotal,
+                    shipTo: current.shipSameAsBillTo ? { ...current.billTo } : current.shipTo,
+                });
+            }
+        };
+
+        const handleVisibilityChange = () => {
+            if (document.visibilityState === 'hidden') {
+                flushPending();
+            }
+        };
+
+        window.addEventListener('beforeunload', flushPending);
+        document.addEventListener('visibilitychange', handleVisibilityChange);
+        return () => {
+            window.removeEventListener('beforeunload', flushPending);
+            document.removeEventListener('visibilitychange', handleVisibilityChange);
+            flushPending();
+        };
+    }, []);
 
     const loadBills = async () => {
         setIsLoading(true);
         try {
             const { bills: fetched, source } = await getOtherBills();
             setStorageSource(source);
+
+            // Check if there's an unsaved draft left over from an interrupted session
+            try {
+                const rawDraft = localStorage.getItem(ACTIVE_DRAFT_KEY);
+                if (rawDraft) {
+                    const parsedDraft = JSON.parse(rawDraft) as OtherBill;
+                    if (parsedDraft && parsedDraft.id) {
+                        setPendingDraft(parsedDraft);
+                    }
+                }
+            } catch {
+                // Ignore corrupted draft
+            }
 
             // Auto-seed Vistaar Enterprises bill with MGEPL items (same HSN 48191010 & 9965) on very first visit
             const alreadySeeded = localStorage.getItem(SEEDED_FLAG_KEY) === 'true';
@@ -812,9 +960,20 @@ const OtherBillsPanel: React.FC = () => {
                 totalAmount: totals.grandTotal,
                 shipTo: billToSave.shipSameAsBillTo ? { ...billToSave.billTo } : billToSave.shipTo,
             };
+            if (saveTimerRef.current) {
+                clearTimeout(saveTimerRef.current);
+                saveTimerRef.current = null;
+            }
             const { bill: saved, source } = await saveOtherBill(payload);
             setStorageSource(source);
             setBills((prev) => [saved, ...prev.filter((x) => x.id !== saved.id)]);
+            hasDirtyChangesRef.current = false;
+            writeActiveDraft(null);
+            setPendingDraft(null);
+            setAutoSaveState('saved');
+            setLastAutoSavedAt(
+                new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+            );
             setEditingBill(null);
 
             if (alsoDownloadPdf) {
@@ -845,10 +1004,38 @@ const OtherBillsPanel: React.FC = () => {
             const { source } = await deleteOtherBill(bill.id);
             setStorageSource(source);
             setBills((prev) => prev.filter((b) => b.id !== bill.id));
+            if (pendingDraft?.id === bill.id) {
+                writeActiveDraft(null);
+                setPendingDraft(null);
+            }
             toast.success('Bill deleted', { id: toastId });
         } catch (err: any) {
             toast.error(err?.message || 'Failed to delete bill', { id: toastId });
         }
+    };
+
+    const handleCloseEditor = async () => {
+        if (saveTimerRef.current) {
+            clearTimeout(saveTimerRef.current);
+            saveTimerRef.current = null;
+        }
+        const current = editingBillRef.current;
+        if (current && hasDirtyChangesRef.current) {
+            await persistBillSilently(current);
+        }
+        setEditingBill(null);
+    };
+
+    const handlePreviewFromEditor = () => {
+        if (!editingBill) return;
+        if (hasDirtyChangesRef.current) {
+            if (saveTimerRef.current) {
+                clearTimeout(saveTimerRef.current);
+                saveTimerRef.current = null;
+            }
+            void persistBillSilently(editingBill);
+        }
+        setPreviewBill(editingBill);
     };
 
     const handleDuplicate = (bill: OtherBill) => {
@@ -861,8 +1048,8 @@ const OtherBillsPanel: React.FC = () => {
             created_at: undefined,
             updated_at: undefined,
         };
-        setEditingBill(copy);
-        toast.success('Duplicated into editor — update Invoice# and save');
+        openBillInEditor(copy, true);
+        toast.success('Duplicated & auto-saving into Other Bills');
     };
 
     const handleDownloadPdf = (bill: OtherBill) => {
@@ -894,10 +1081,12 @@ const OtherBillsPanel: React.FC = () => {
     };
 
     const updateEditingField = <K extends keyof OtherBill>(key: K, value: OtherBill[K]) => {
+        hasDirtyChangesRef.current = true;
         setEditingBill((prev) => (prev ? { ...prev, [key]: value } : prev));
     };
 
     const updatePartyField = (section: 'seller' | 'billTo' | 'shipTo', field: keyof OtherBillParty, value: string) => {
+        hasDirtyChangesRef.current = true;
         setEditingBill((prev) => {
             if (!prev) return prev;
             const nextParty = { ...prev[section], [field]: value };
@@ -910,6 +1099,7 @@ const OtherBillsPanel: React.FC = () => {
     };
 
     const updateItem = (itemId: string, field: keyof OtherBillItem, value: any) => {
+        hasDirtyChangesRef.current = true;
         setEditingBill((prev) => {
             if (!prev) return prev;
             return {
@@ -920,6 +1110,7 @@ const OtherBillsPanel: React.FC = () => {
     };
 
     const addItemRow = (preset?: Partial<OtherBillItem>) => {
+        hasDirtyChangesRef.current = true;
         setEditingBill((prev) => {
             if (!prev) return prev;
             const newItem: OtherBillItem = {
@@ -937,6 +1128,7 @@ const OtherBillsPanel: React.FC = () => {
     };
 
     const removeItemRow = (itemId: string) => {
+        hasDirtyChangesRef.current = true;
         setEditingBill((prev) => {
             if (!prev) return prev;
             if (prev.items.length <= 1) {
@@ -948,6 +1140,7 @@ const OtherBillsPanel: React.FC = () => {
     };
 
     const swapSellerBuyer = () => {
+        hasDirtyChangesRef.current = true;
         setEditingBill((prev) => {
             if (!prev) return prev;
             const nextSeller = { ...prev.billTo };
@@ -1020,7 +1213,7 @@ const OtherBillsPanel: React.FC = () => {
 
                 <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                     <button
-                        onClick={() => setEditingBill(buildBlankBill(bills.length))}
+                        onClick={() => openBillInEditor(buildBlankBill(bills.length), true)}
                         className="flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white text-xs font-black shadow-lg cursor-pointer transition-all"
                     >
                         <PlusIcon className="w-4 h-4 flex-shrink-0" /> <span>New Bill</span>
@@ -1034,13 +1227,13 @@ const OtherBillsPanel: React.FC = () => {
                         <span className="sm:hidden">Refresh</span>
                     </button>
                     <button
-                        onClick={() => setEditingBill(buildVistaarPresetBill())}
+                        onClick={() => openBillInEditor(buildVistaarPresetBill(), true)}
                         className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/30 text-emerald-200 text-[11px] sm:text-xs font-bold cursor-pointer transition-all"
                     >
                         <DocumentTextIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0" /> <span className="truncate">Vistaar Preset</span>
                     </button>
                     <button
-                        onClick={() => setEditingBill(buildMgeplPresetBill())}
+                        onClick={() => openBillInEditor(buildMgeplPresetBill(), true)}
                         className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-400/30 text-violet-200 text-[11px] sm:text-xs font-bold cursor-pointer transition-all"
                     >
                         <DocumentTextIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0" /> <span className="truncate">MGEPL Preset</span>
@@ -1056,6 +1249,39 @@ const OtherBillsPanel: React.FC = () => {
                         <code className="font-mono bg-slate-950/60 px-1.5 py-0.5 rounded text-amber-100">other_bills.sql</code> once in
                         your Supabase SQL Editor.
                     </span>
+                </div>
+            )}
+
+            {/* Restore interrupted draft banner */}
+            {!editingBill && pendingDraft && (
+                <div className="px-4 py-3 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-100 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div className="flex items-start gap-2">
+                        <CheckCircleIcon className="w-4 h-4 mt-0.5 text-sky-300 flex-shrink-0" />
+                        <span>
+                            Unsaved draft found for{' '}
+                            <span className="font-mono font-bold text-white">{pendingDraft.invoiceNo || 'New Bill'}</span>
+                            {pendingDraft.seller?.name ? ` (${pendingDraft.seller.name})` : ''}. Continue editing?
+                        </span>
+                    </div>
+                    <div className="flex items-center gap-2 flex-shrink-0">
+                        <button
+                            type="button"
+                            onClick={() => openBillInEditor(pendingDraft, true)}
+                            className="px-3 py-1.5 rounded-lg bg-sky-500 hover:bg-sky-400 text-white font-bold cursor-pointer"
+                        >
+                            Resume Draft
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => {
+                                writeActiveDraft(null);
+                                setPendingDraft(null);
+                            }}
+                            className="px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-slate-200 font-semibold cursor-pointer"
+                        >
+                            Discard
+                        </button>
+                    </div>
                 </div>
             )}
 
@@ -1080,13 +1306,39 @@ const OtherBillsPanel: React.FC = () => {
                 <div className="p-5 sm:p-6 rounded-2xl bg-slate-900/90 border border-white/10 shadow-2xl space-y-6">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/10 pb-4">
                         <div>
-                            <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
-                                <PencilIcon className="w-4 h-4 text-sky-400" />
-                                {bills.some((b) => b.id === editingBill.id) ? 'Edit Tax Invoice' : 'Create Tax Invoice'} —{' '}
-                                <span className="font-mono text-sky-300">{editingBill.invoiceNo || 'New'}</span>
-                            </h3>
+                            <div className="flex items-center gap-2 flex-wrap">
+                                <h3 className="text-base sm:text-lg font-black text-white flex items-center gap-2">
+                                    <PencilIcon className="w-4 h-4 text-sky-400" />
+                                    {bills.some((b) => b.id === editingBill.id) ? 'Edit Tax Invoice' : 'Create Tax Invoice'} —{' '}
+                                    <span className="font-mono text-sky-300">{editingBill.invoiceNo || 'New'}</span>
+                                </h3>
+                                {/* Live Auto-Save Status Pill */}
+                                {autoSaveState === 'saving' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/20 text-amber-200 border border-amber-400/30">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-amber-300 animate-ping" />
+                                        Auto-saving...
+                                    </span>
+                                )}
+                                {autoSaveState === 'saved' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
+                                        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                                        Auto-saved {storageSource === 'supabase' ? '(Cloud)' : '(Local)'}
+                                        {lastAutoSavedAt ? ` · ${lastAutoSavedAt}` : ''}
+                                    </span>
+                                )}
+                                {autoSaveState === 'draft' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-200 border border-sky-400/30">
+                                        Draft saved locally (add Invoice# &amp; Seller to save bill)
+                                    </span>
+                                )}
+                                {autoSaveState === 'error' && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-500/20 text-rose-200 border border-rose-400/30">
+                                        Saved locally (offline backup)
+                                    </span>
+                                )}
+                            </div>
                             <p className="text-xs text-slate-400 mt-0.5">
-                                All fields below are editable and reflected live in Preview &amp; PDF export.
+                                Every change is automatically saved in Other Bills and reflected live in Preview &amp; PDF export.
                             </p>
                         </div>
                         <div className="flex flex-wrap items-center gap-2">
@@ -1097,16 +1349,16 @@ const OtherBillsPanel: React.FC = () => {
                                 ⇄ Swap Seller ↔ Buyer
                             </button>
                             <button
-                                onClick={() => setPreviewBill(editingBill)}
+                                onClick={handlePreviewFromEditor}
                                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold cursor-pointer"
                             >
                                 <EyeIcon className="w-4 h-4" /> Preview
                             </button>
                             <button
-                                onClick={() => setEditingBill(null)}
-                                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 text-xs font-bold cursor-pointer"
+                                onClick={handleCloseEditor}
+                                className="flex items-center gap-1 px-3 py-1.5 rounded-xl bg-slate-700/80 hover:bg-slate-600 text-white text-xs font-bold cursor-pointer"
                             >
-                                <CloseIcon className="w-4 h-4" /> Cancel
+                                <CloseIcon className="w-4 h-4" /> Done / Close
                             </button>
                         </div>
                     </div>
@@ -1631,7 +1883,7 @@ const OtherBillsPanel: React.FC = () => {
                                     </button>
                                     <button
                                         type="button"
-                                        onClick={() => setPreviewBill(editingBill)}
+                                        onClick={handlePreviewFromEditor}
                                         className="py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                                     >
                                         <EyeIcon className="w-4 h-4" /> Preview Sheet
@@ -1755,7 +2007,7 @@ const OtherBillsPanel: React.FC = () => {
                                                 <TrashIcon className="w-3.5 h-3.5" />
                                             </button>
                                             <button
-                                                onClick={() => setEditingBill(JSON.parse(JSON.stringify(bill)))}
+                                                onClick={() => openBillInEditor(JSON.parse(JSON.stringify(bill)), false)}
                                                 className="col-span-3 sm:col-span-1 flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 text-sky-200 text-xs font-bold cursor-pointer"
                                             >
                                                 <PencilIcon className="w-3.5 h-3.5" /> Edit Bill

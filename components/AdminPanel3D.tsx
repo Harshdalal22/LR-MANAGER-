@@ -46,6 +46,7 @@ import {
     LedgerStatement,
     LRStatus,
 } from '../types';
+import OtherBillsPanel from './OtherBillsPanel';
 import {
     UsersIcon,
     CogIcon,
@@ -111,7 +112,7 @@ interface AdminPanel3DProps {
     onSwitchToAppMode?: () => void;
 }
 
-type AdminTab = 'overview' | 'users' | 'lrs' | 'trucks' | 'parties' | 'vouchers' | 'ledger' | 'system';
+type AdminTab = 'overview' | 'users' | 'lrs' | 'trucks' | 'parties' | 'vouchers' | 'ledger' | 'other_bills' | 'system';
 
 const AdminPanel3D: React.FC<AdminPanel3DProps> = ({
     onClose,
@@ -1387,6 +1388,9 @@ const AdminPanel3D: React.FC<AdminPanel3DProps> = ({
                     { id: 'parties', label: `Parties & Clients (${allParties.length})`, icon: <UserGroupIcon className="w-4 h-4" /> },
                     { id: 'vouchers', label: `Vouchers & Cash (${allVouchers.length})`, icon: <CurrencyRupeeIcon className="w-4 h-4" /> },
                     { id: 'ledger', label: 'Ledger & Statements', icon: <ChartBarIcon className="w-4 h-4" /> },
+                    ...((currentUser?.email?.toLowerCase() === 'admin@ssk.com' || propIsSuperAdmin)
+                        ? [{ id: 'other_bills', label: 'Other Bills (Tax Invoice)', icon: <DocumentTextIcon className="w-4 h-4" /> }]
+                        : []),
                     { id: 'system', label: 'Master Config & System', icon: <CogIcon className="w-4 h-4" /> },
                 ].map((tab) => (
                     <button
@@ -2760,6 +2764,13 @@ const AdminPanel3D: React.FC<AdminPanel3DProps> = ({
                             </div>
                         )}
                     </div>
+                )}
+
+                {/* ============================================================== */}
+                {/* TAB: OTHER BILLS (SUPER ADMIN ONLY - admin@ssk.com) */}
+                {/* ============================================================== */}
+                {activeTab === 'other_bills' && (currentUser?.email?.toLowerCase() === 'admin@ssk.com' || propIsSuperAdmin) && (
+                    <OtherBillsPanel />
                 )}
 
                 {/* ============================================================== */}

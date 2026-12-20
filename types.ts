@@ -378,4 +378,77 @@ export interface LedgerStatement {
     created_at: string;
 }
 
+export interface OtherBillParty {
+    name: string;
+    address: string;
+    cityStatePin?: string;
+    stateName?: string;
+    stateCode?: string;
+    gstin?: string;
+    pan?: string;
+    phone?: string;
+    email?: string;
+}
+
+export interface OtherBillBankDetails {
+    bankName: string;
+    accountNumber: string;
+    ifscCode: string;
+    branch: string;
+}
+
+export interface OtherBillItem {
+    id: string;
+    name: string;
+    description?: string;
+    hsnSac: string;
+    qty: number;
+    unit: string;
+    rate: number;
+    gstRate: number;
+}
+
+export interface OtherBill {
+    id: string;
+    invoiceNo: string;
+    invoiceDate: string; // YYYY-MM-DD
+    terms?: string;
+    dueDate?: string; // YYYY-MM-DD
+    poNo?: string;
+    placeOfSupply?: string;
+    referenceNo?: string;
+    ewayBillNo?: string;
+    lrNo?: string;
+    vehicleNo?: string;
+    dispatchedThrough?: string;
+    transporterName?: string;
+    transporterId?: string;
+    destination?: string;
+    irn?: string;
+    ackNo?: string;
+    ackDate?: string;
+    seller: OtherBillParty;
+    billTo: OtherBillParty;
+    shipTo: OtherBillParty;
+    shipSameAsBillTo?: boolean;
+    logoDataUrl?: string;
+    signatureDataUrl?: string;
+    signatoryName?: string;
+    logoInitials?: string;
+    taxMode: 'CGST_SGST' | 'IGST' | 'NONE';
+    autoRoundOff: boolean;
+    manualRoundOff?: number;
+    showHsnSummary: boolean;
+    items: OtherBillItem[];
+    notes?: string;
+    bankDetails: OtherBillBankDetails;
+    termsAndConditions?: string;
+    status: 'Draft' | 'Issued' | 'Paid' | 'Unpaid';
+    totalAmount?: number;
+    paidAmount?: number;
+    user_id?: string;
+    created_at?: string;
+    updated_at?: string;
+}
+
 export type View = 'dashboard' | 'list' | 'form' | 'vehicle-hiring' | 'booking-register' | 'data-management' | 'parties' | 'trucks' | 'invoices' | 'vouchers' | 'gps-panel' | 'register-manager' | 'reports' | 'accounting' | 'garage';

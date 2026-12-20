@@ -1,5 +1,5 @@
 import { createClient, Session, Subscription } from '@supabase/supabase-js';
-import { LorryReceipt, CompanyDetails, SavedParty, SavedTruck, VehicleHiring, BookingRecord, LRStatus, LedgerEntry, Voucher, GPSInvoice, LedgerStatement, PaymentReceipt } from '../types';
+import { LorryReceipt, CompanyDetails, SavedParty, SavedTruck, VehicleHiring, BookingRecord, LRStatus, LedgerEntry, Voucher, GPSInvoice, LedgerStatement, PaymentReceipt, OtherBill } from '../types';
 
 /* 
 ================================================================================
@@ -1537,6 +1537,132 @@ export const updateLedgerEntry = async (id: string, updates: Partial<import('../
 export const deleteLedgerEntry = async (id: string) => {
     const { error } = await supabase.from('ledger_entries').delete().eq('id', id);
     if (error) throw error;
+};
+
+// --- Other Bills (Super Admin Custom Tax Invoices) ---
+
+const OTHER_BILLS_STORAGE_KEY = 'bilty_superadmin_other_bills_v1';
+
+const readLocalOtherBills = (): OtherBill[] => {
+    try {
+        const raw = localStorage.getItem(OTHER_BILLS_STORAGE_KEY);
+        const parsed = raw ? JSON.parse(raw) : [];
+        return Array.isArray(parsed) ? parsed : [];
+    } catch {
+        return [];
+    }
+};
+
+const writeLocalOtherBills = (bills: OtherBill[]) => {
+    try {
+        localStorage.setItem(OTHER_BILLS_STORAGE_KEY, JSON.stringify(bills));
+    } catch (err) {
+        console.warn('Failed to persist other bills locally:', err);
+    }
+};
+
+const isMissingTableError = (err: any): boolean => {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '').toLowerCase();
+    return (
+        code === '42P01' ||
+        code === 'PGRST205' ||
+        msg.includes('other_bills') && (msg.includes('does not exist') || msg.includes('schema cache') || msg.includes('not find'))
+    );
+};
+
+export const getOtherBills = async (): Promise<{ bills: OtherBill[]; source: 'supabase' | 'local' }> => {
+    try {
+        const { data, error } = await withTimeout(
+            supabase
+                .from('other_bills')
+                .select('*')
+                .order('bill_date', { ascending: false })
+                .order('created_at', { ascending: false }),
+            12000
+        );
+        if (error) throw error;
+        const remoteBills: OtherBill[] = (data || []).map((row: any) => ({
+            ...(row.payload || {}),
+            id: row.id,
+            invoiceNo: row.payload?.invoiceNo || row.bill_no,
+            invoiceDate: row.payload?.invoiceDate || row.bill_date,
+            status: row.payload?.status || row.status || 'Draft',
+            totalAmount: Number(row.total_amount ?? row.payload?.totalAmount ?? 0),
+            user_id: row.user_id,
+            created_at: row.created_at,
+            updated_at: row.updated_at,
+        }));
+        writeLocalOtherBills(remoteBills);
+        return { bills: remoteBills, source: 'supabase' };
+    } catch (err: any) {
+        if (!isMissingTableError(err)) {
+            console.warn('Supabase getOtherBills fallback to localStorage:', err?.message || err);
+        }
+        return { bills: readLocalOtherBills(), source: 'local' };
+    }
+};
+
+export const saveOtherBill = async (bill: OtherBill): Promise<{ bill: OtherBill; source: 'supabase' | 'local' }> => {
+    const now = new Date().toISOString();
+    const normalized: OtherBill = {
+        ...bill,
+        updated_at: now,
+        created_at: bill.created_at || now,
+    };
+
+    try {
+        const finalUserId = await getEffectiveUserId();
+        const dbPayload = {
+            id: normalized.id,
+            bill_no: normalized.invoiceNo,
+            bill_date: normalized.invoiceDate,
+            seller_name: normalized.seller?.name || '',
+            buyer_name: normalized.billTo?.name || '',
+            total_amount: Number(normalized.totalAmount || 0),
+            status: normalized.status || 'Draft',
+            payload: { ...normalized, user_id: finalUserId },
+            user_id: finalUserId,
+            updated_at: now,
+        };
+        const { data, error } = await withTimeout(
+            supabase.from('other_bills').upsert(dbPayload).select().single(),
+            15000
+        );
+        if (error) throw error;
+        const saved: OtherBill = {
+            ...(data.payload || normalized),
+            id: data.id,
+            user_id: data.user_id,
+            created_at: data.created_at,
+            updated_at: data.updated_at,
+        };
+        const current = readLocalOtherBills();
+        writeLocalOtherBills([saved, ...current.filter(b => b.id !== saved.id)]);
+        return { bill: saved, source: 'supabase' };
+    } catch (err: any) {
+        if (!isMissingTableError(err)) {
+            console.warn('Supabase saveOtherBill fallback to localStorage:', err?.message || err);
+        }
+        const current = readLocalOtherBills();
+        writeLocalOtherBills([normalized, ...current.filter(b => b.id !== normalized.id)]);
+        return { bill: normalized, source: 'local' };
+    }
+};
+
+export const deleteOtherBill = async (id: string): Promise<{ source: 'supabase' | 'local' }> => {
+    const current = readLocalOtherBills();
+    writeLocalOtherBills(current.filter(b => b.id !== id));
+    try {
+        const { error } = await withTimeout(supabase.from('other_bills').delete().eq('id', id), 12000);
+        if (error) throw error;
+        return { source: 'supabase' };
+    } catch (err: any) {
+        if (!isMissingTableError(err)) {
+            console.warn('Supabase deleteOtherBill fallback to localStorage:', err?.message || err);
+        }
+        return { source: 'local' };
+    }
 };
 
 /**

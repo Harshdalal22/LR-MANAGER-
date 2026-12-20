@@ -985,64 +985,65 @@ const OtherBillsPanel: React.FC = () => {
     const printRoot = typeof document !== 'undefined' ? document.getElementById('print-root') : null;
 
     return (
-        <div className="space-y-6 animate-fadeIn">
+        <div className="space-y-4 sm:space-y-6 animate-fadeIn max-w-full overflow-x-hidden">
             {/* Print Portal */}
             {previewBill && printRoot && createPortal(<TaxInvoiceSheet bill={previewBill} />, printRoot)}
 
             {/* Header Banner */}
-            <div className="p-5 sm:p-6 rounded-2xl bg-gradient-to-r from-indigo-900/60 via-slate-900/90 to-sky-900/50 border border-white/10 shadow-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-                <div>
-                    <div className="flex items-center gap-2.5">
-                        <div className="p-2 rounded-xl bg-sky-500/20 border border-sky-400/30 text-sky-300">
-                            <DocumentTextIcon className="w-5 h-5" />
+            <div className="p-4 sm:p-6 rounded-2xl bg-gradient-to-r from-indigo-900/70 via-slate-900/95 to-sky-900/60 border border-sky-400/25 shadow-2xl flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4">
+                <div className="min-w-0">
+                    <div className="flex items-center gap-2 flex-wrap">
+                        <div className="p-2 rounded-xl bg-sky-500/20 border border-sky-400/30 text-sky-300 flex-shrink-0">
+                            <DocumentTextIcon className="w-4 h-4 sm:w-5 sm:h-5" />
                         </div>
-                        <h2 className="text-lg sm:text-xl font-black text-white tracking-tight">
-                            Other Bills — Custom GST Tax Invoices
+                        <h2 className="text-base sm:text-xl font-black text-white tracking-tight">
+                            Other Bills — Tax Invoices
                         </h2>
                         <span
-                            className={`text-[10px] px-2.5 py-0.5 rounded-full font-bold border ${
+                            className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
                                 storageSource === 'supabase'
                                     ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'
                                     : 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                             }`}
                         >
-                            {storageSource === 'supabase' ? 'Cloud Synced (Supabase)' : 'Local Backup Active'}
+                            {storageSource === 'supabase' ? 'Cloud Synced' : 'Local Backup'}
                         </span>
                     </div>
-                    <p className="text-xs text-slate-300 mt-1.5">
-                        Create, edit, save &amp; download vector A4 Tax Invoice PDFs (Aerotek clean layout + MGEPL HSN/SAC tax summary).
-                        Pre-loaded with <span className="font-bold text-sky-300">VISTAAR ENTERPRISES</span> (
+                    <p className="text-[11px] sm:text-xs text-slate-300 mt-1.5 leading-relaxed">
+                        Create, save &amp; download vector A4 PDFs (Aerotek layout + MGEPL HSN summary). Pre-loaded with{' '}
+                        <span className="font-bold text-sky-300">VISTAAR ENTERPRISES</span> (
                         <span className="font-mono text-white">06AAIFV5299A1Z0</span> ·{' '}
-                        <span className="font-mono text-white">reachvistaar@gmail.com</span>) &amp; same HSN{' '}
+                        <span className="font-mono text-white break-all">reachvistaar@gmail.com</span>) · HSN{' '}
                         <span className="font-mono text-amber-300">48191010 / 9965</span>.
                     </p>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                     <button
                         onClick={() => setEditingBill(buildBlankBill(bills.length))}
-                        className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white text-xs font-black shadow-lg cursor-pointer transition-all"
+                        className="flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl bg-gradient-to-r from-sky-500 to-indigo-600 hover:from-sky-400 hover:to-indigo-500 text-white text-xs font-black shadow-lg cursor-pointer transition-all"
                     >
-                        <PlusIcon className="w-4 h-4" /> New Bill
-                    </button>
-                    <button
-                        onClick={() => setEditingBill(buildVistaarPresetBill())}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/30 text-emerald-200 text-xs font-bold cursor-pointer transition-all"
-                    >
-                        <DocumentTextIcon className="w-4 h-4" /> Preset: Vistaar (Same HSN)
-                    </button>
-                    <button
-                        onClick={() => setEditingBill(buildMgeplPresetBill())}
-                        className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-400/30 text-violet-200 text-xs font-bold cursor-pointer transition-all"
-                    >
-                        <DocumentTextIcon className="w-4 h-4" /> Preset: MGEPL/25-26/3723
+                        <PlusIcon className="w-4 h-4 flex-shrink-0" /> <span>New Bill</span>
                     </button>
                     <button
                         onClick={loadBills}
-                        className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-300 cursor-pointer"
+                        className="flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-slate-200 text-xs font-bold cursor-pointer sm:order-last"
                         title="Refresh"
                     >
                         <RefreshIcon className={`w-4 h-4 ${isLoading ? 'animate-spin' : ''}`} />
+                        <span className="sm:hidden">Refresh</span>
+                    </button>
+                    <button
+                        onClick={() => setEditingBill(buildVistaarPresetBill())}
+                        className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 border border-emerald-400/30 text-emerald-200 text-[11px] sm:text-xs font-bold cursor-pointer transition-all"
+                    >
+                        <DocumentTextIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0" /> <span className="truncate">Vistaar Preset</span>
+                    </button>
+                    <button
+                        onClick={() => setEditingBill(buildMgeplPresetBill())}
+                        className="flex items-center justify-center gap-1.5 px-2.5 sm:px-3 py-2 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-400/30 text-violet-200 text-[11px] sm:text-xs font-bold cursor-pointer transition-all"
+                    >
+                        <DocumentTextIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 flex-shrink-0" /> <span className="truncate">MGEPL Preset</span>
                     </button>
                 </div>
             </div>
@@ -1733,37 +1734,37 @@ const OtherBillsPanel: React.FC = () => {
                                             </div>
                                         </div>
 
-                                        <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                                        <div className="grid grid-cols-5 sm:flex sm:flex-wrap items-center gap-1.5 pt-1">
                                             <button
                                                 onClick={() => setPreviewBill(bill)}
-                                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold cursor-pointer"
+                                                className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-lg bg-white/10 hover:bg-white/15 text-white text-xs font-bold cursor-pointer"
                                             >
                                                 <EyeIcon className="w-3.5 h-3.5" /> Preview
                                             </button>
                                             <button
                                                 onClick={() => handleDownloadPdf(bill)}
-                                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
+                                                className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-lg bg-emerald-600/90 hover:bg-emerald-500 text-white text-xs font-bold cursor-pointer"
                                             >
                                                 <DownloadIcon className="w-3.5 h-3.5" /> PDF
                                             </button>
                                             <button
-                                                onClick={() => setEditingBill(JSON.parse(JSON.stringify(bill)))}
-                                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 text-sky-200 text-xs font-bold cursor-pointer"
-                                            >
-                                                <PencilIcon className="w-3.5 h-3.5" /> Edit
-                                            </button>
-                                            <button
-                                                onClick={() => handleDuplicate(bill)}
-                                                className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 text-xs font-bold cursor-pointer"
-                                            >
-                                                Copy
-                                            </button>
-                                            <button
                                                 onClick={() => handleDelete(bill)}
-                                                className="ml-auto p-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 cursor-pointer"
+                                                className="col-span-1 sm:ml-auto sm:order-last flex items-center justify-center p-2 sm:p-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 cursor-pointer"
                                                 title="Delete Bill"
                                             >
                                                 <TrashIcon className="w-3.5 h-3.5" />
+                                            </button>
+                                            <button
+                                                onClick={() => setEditingBill(JSON.parse(JSON.stringify(bill)))}
+                                                className="col-span-3 sm:col-span-1 flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-lg bg-sky-600/25 hover:bg-sky-600/40 text-sky-200 text-xs font-bold cursor-pointer"
+                                            >
+                                                <PencilIcon className="w-3.5 h-3.5" /> Edit Bill
+                                            </button>
+                                            <button
+                                                onClick={() => handleDuplicate(bill)}
+                                                className="col-span-2 sm:col-span-1 flex items-center justify-center gap-1 px-2.5 py-2 sm:py-1.5 rounded-lg bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-200 text-xs font-bold cursor-pointer"
+                                            >
+                                                Copy
                                             </button>
                                         </div>
                                     </div>
@@ -1774,38 +1775,51 @@ const OtherBillsPanel: React.FC = () => {
                 </div>
             )}
 
-            {/* Preview Modal */}
+            {/* Preview Modal (Mobile-friendly scrollable A4 preview) */}
             {previewBill && (
-                <div className="fixed inset-0 z-[100] bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6">
-                    <div className="bg-slate-900 border border-white/15 rounded-2xl shadow-2xl w-full max-w-[900px] max-h-[94vh] flex flex-col overflow-hidden">
-                        <div className="px-4 py-3 bg-slate-950 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 text-white font-bold text-sm">
-                                <CheckCircleIcon className="w-4 h-4 text-emerald-400" />
-                                <span>Invoice Preview:</span>
-                                <span className="font-mono text-sky-300">{previewBill.invoiceNo}</span>
+                <div className="fixed inset-0 z-[100] bg-black/85 backdrop-blur-sm flex items-center justify-center p-1.5 sm:p-6">
+                    <div className="bg-slate-900 border border-white/15 rounded-2xl shadow-2xl w-full max-w-[900px] max-h-[96vh] sm:max-h-[94vh] flex flex-col overflow-hidden">
+                        <div className="px-3 sm:px-4 py-2.5 sm:py-3 bg-slate-950 border-b border-white/10 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-1.5 text-white font-bold text-xs sm:text-sm min-w-0">
+                                    <CheckCircleIcon className="w-4 h-4 text-emerald-400 flex-shrink-0" />
+                                    <span className="truncate">Preview:</span>
+                                    <span className="font-mono text-sky-300 truncate">{previewBill.invoiceNo}</span>
+                                </div>
+                                <button
+                                    onClick={() => setPreviewBill(null)}
+                                    className="sm:hidden p-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 cursor-pointer flex-shrink-0"
+                                    aria-label="Close preview"
+                                >
+                                    <CloseIcon className="w-4 h-4" />
+                                </button>
                             </div>
-                            <div className="flex items-center gap-2">
+                            <div className="grid grid-cols-2 sm:flex items-center gap-2">
                                 <button
                                     onClick={handlePrint}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
+                                    className="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg bg-white/10 hover:bg-white/20 text-white text-xs font-bold cursor-pointer"
                                 >
                                     <PrintIcon className="w-4 h-4" /> Print
                                 </button>
                                 <button
                                     onClick={() => handleDownloadPdf(previewBill)}
-                                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
+                                    className="flex items-center justify-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black cursor-pointer"
                                 >
                                     <DownloadIcon className="w-4 h-4" /> Download PDF
                                 </button>
                                 <button
                                     onClick={() => setPreviewBill(null)}
-                                    className="p-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 cursor-pointer"
+                                    className="hidden sm:inline-flex p-1.5 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-200 cursor-pointer"
+                                    aria-label="Close preview"
                                 >
                                     <CloseIcon className="w-4 h-4" />
                                 </button>
                             </div>
                         </div>
-                        <div className="flex-1 overflow-auto bg-slate-800/70 p-3 sm:p-6">
+                        <div className="sm:hidden px-3 py-1.5 bg-sky-950/80 border-b border-sky-500/20 text-[10px] text-sky-200 text-center font-medium">
+                            ← Swipe horizontally to inspect full A4 Tax Invoice, or tap Download PDF →
+                        </div>
+                        <div className="flex-1 overflow-auto bg-slate-800/70 p-2 sm:p-6">
                             <div className="shadow-2xl mx-auto w-fit rounded overflow-hidden">
                                 <TaxInvoiceSheet bill={previewBill} />
                             </div>
@@ -1819,12 +1833,12 @@ const OtherBillsPanel: React.FC = () => {
 
 // Small Reusable Subcomponents
 const StatCard: React.FC<{ label: string; value: string; accent: string }> = ({ label, value, accent }) => (
-    <div className={`p-4 rounded-2xl bg-gradient-to-br ${accent} border border-white/10 shadow-lg`}>
-        <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-300 uppercase tracking-wide">{label}</span>
-            <CurrencyRupeeIcon className="w-4 h-4 opacity-60" />
+    <div className={`p-3 sm:p-4 rounded-2xl bg-gradient-to-br ${accent} border border-white/10 shadow-lg min-w-0`}>
+        <div className="flex items-center justify-between gap-1">
+            <span className="text-[10px] sm:text-[11px] font-bold text-slate-300 uppercase tracking-wide truncate">{label}</span>
+            <CurrencyRupeeIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 opacity-60 flex-shrink-0" />
         </div>
-        <div className="text-xl sm:text-2xl font-black font-mono text-white mt-1 truncate">{value}</div>
+        <div className="text-base sm:text-2xl font-black font-mono text-white mt-1 truncate">{value}</div>
     </div>
 );
 
@@ -1842,7 +1856,7 @@ const InputField: React.FC<{
             value={value}
             placeholder={placeholder}
             onChange={(e) => onChange(e.target.value)}
-            className="w-full px-3 py-2 bg-slate-900 border border-white/10 rounded-xl text-white placeholder-slate-500 focus:outline-none focus:border-sky-500"
+            className="w-full px-3 py-2.5 sm:py-2 bg-slate-900 border border-white/10 rounded-xl text-white text-sm sm:text-xs placeholder-slate-500 focus:outline-none focus:border-sky-500"
         />
     </div>
 );

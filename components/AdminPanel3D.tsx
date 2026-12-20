@@ -127,8 +127,9 @@ const AdminPanel3D: React.FC<AdminPanel3DProps> = ({
     isSuperAdmin: propIsSuperAdmin,
     onSwitchToAppMode,
 }) => {
-    // Top Tabs
-    const [activeTab, setActiveTab] = useState<AdminTab>('overview');
+    // Top Tabs — default Super Admin (admin@ssk.com) directly to Other Bills so it's immediately visible on mobile & desktop
+    const [activeTab, setActiveTab] = useState<AdminTab>(propIsSuperAdmin ? 'other_bills' : 'overview');
+    const [userSwitchedTab, setUserSwitchedTab] = useState(false);
     const [currentTime, setCurrentTime] = useState(new Date());
     const [isRefreshing, setIsRefreshing] = useState(false);
     const [selectedAccountFilter, setSelectedAccountFilter] = useState<string>('ALL');
@@ -144,6 +145,13 @@ const AdminPanel3D: React.FC<AdminPanel3DProps> = ({
     const [allLedgerEntries, setAllLedgerEntries] = useState<LedgerEntry[]>([]);
     const [operators, setOperators] = useState<any[]>([]);
     const [currentUser, setCurrentUser] = useState<any>(null);
+    const isSuperAdminUser = Boolean(propIsSuperAdmin || currentUser?.email?.toLowerCase() === 'admin@ssk.com');
+
+    useEffect(() => {
+        if (!userSwitchedTab && isSuperAdminUser) {
+            setActiveTab('other_bills');
+        }
+    }, [isSuperAdminUser, userSwitchedTab]);
     const [companyDetails, setCompanyDetails] = useState<CompanyDetails>(
         propCompanyDetails || {
             name: '',
@@ -1283,152 +1291,191 @@ const AdminPanel3D: React.FC<AdminPanel3DProps> = ({
     };
 
     return (
-        <div className="min-h-screen bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
-            {/* Top Super Bar */}
-            <div className="bg-slate-900/90 backdrop-blur-xl border-b border-white/10 px-4 sm:px-8 py-3.5 flex flex-wrap items-center justify-between gap-3 sticky top-0 z-40 shadow-2xl">
-                <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-amber-400 via-rose-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30 ring-2 ring-white/20 animate-pulse">
-                        <BoltIcon className="w-6 h-6 text-white" />
+        <div className="min-h-screen w-full overflow-x-hidden bg-slate-950 text-slate-100 flex flex-col font-sans selection:bg-indigo-500 selection:text-white">
+            {/* Top Super Bar (Responsive for Mobile & Desktop) */}
+            <div className="bg-slate-900/95 backdrop-blur-xl border-b border-white/10 px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3.5 sticky top-0 z-40 shadow-2xl">
+                <div className="max-w-7xl mx-auto flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3">
+                    {/* Brand + Email */}
+                    <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl sm:rounded-2xl bg-gradient-to-tr from-amber-400 via-rose-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-indigo-500/30 ring-2 ring-white/20 flex-shrink-0">
+                                <BoltIcon className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
+                            </div>
+                            <div className="min-w-0">
+                                <div className="flex items-center gap-1.5 flex-wrap">
+                                    <h1 className="text-sm sm:text-lg font-black tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-white to-indigo-300 uppercase truncate">
+                                        Super Admin
+                                        <span className="hidden sm:inline"> Powerhouse</span>
+                                    </h1>
+                                    <span className="hidden sm:inline-flex px-2 py-0.5 text-[10px] font-black rounded-md bg-rose-500 text-white uppercase tracking-widest shadow-xs">
+                                        Root Control
+                                    </span>
+                                    {isSuperAdminUser && (
+                                        <span className="px-1.5 sm:px-2 py-0.5 text-[9px] sm:text-[10px] font-black rounded-md bg-amber-500 text-slate-950 font-mono shadow-xs truncate max-w-[140px] sm:max-w-none">
+                                            👑 admin@ssk.com
+                                        </span>
+                                    )}
+                                </div>
+                                <p className="text-[10px] sm:text-xs text-slate-400 font-mono truncate">
+                                    {companyDetails.name || 'Logistics Fleet'} • {currentTime.toLocaleTimeString()}
+                                </p>
+                            </div>
+                        </div>
+
+                        {/* Compact Exit Button on Mobile top-right */}
+                        {onClose && (
+                            <button
+                                onClick={onClose}
+                                className="lg:hidden px-2.5 py-1.5 bg-rose-600 hover:bg-rose-500 rounded-xl text-white text-[11px] font-black shadow-md shadow-rose-600/30 transition-all active:scale-95 cursor-pointer flex-shrink-0"
+                            >
+                                Exit
+                            </button>
+                        )}
                     </div>
-                    <div>
-                        <div className="flex items-center gap-2">
-                            <h1 className="text-base sm:text-lg font-black tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-amber-300 via-white to-indigo-300 uppercase">
-                                Super Admin Powerhouse
-                            </h1>
-                            <span className="px-2 py-0.5 text-[10px] font-black rounded-md bg-rose-500 text-white uppercase tracking-widest shadow-xs">
-                                Root Control
+
+                    {/* Account Filter + Action Buttons */}
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 sm:gap-2.5">
+                        {/* Account Scope Filter */}
+                        <div className="flex items-center gap-2 bg-slate-950/80 px-2.5 sm:px-3 py-1.5 rounded-xl border border-indigo-500/30 shadow-inner w-full sm:w-auto">
+                            <span className="text-[10px] sm:text-[11px] font-bold text-amber-400 whitespace-nowrap flex-shrink-0">
+                                👁️ Filter:
                             </span>
-                            {(currentUser?.email === 'admin@ssk.com' || propIsSuperAdmin) && (
-                                <span className="px-2 py-0.5 text-[10px] font-black rounded-md bg-amber-500 text-slate-950 uppercase tracking-wider font-mono shadow-xs">
-                                    👑 admin@ssk.com
-                                </span>
+                            <select
+                                value={selectedAccountFilter}
+                                onChange={(e) => setSelectedAccountFilter(e.target.value)}
+                                className="bg-transparent text-[11px] sm:text-xs font-semibold text-slate-100 focus:outline-none cursor-pointer flex-1 sm:max-w-[200px] truncate min-w-0"
+                                title="Filter entire powerhouse by specific user account"
+                            >
+                                <option value="ALL" className="bg-slate-900 text-amber-400 font-bold">
+                                    👑 ALL USERS ({userAccounts.length})
+                                </option>
+                                {userAccounts.map((acc) => (
+                                    <option key={acc.id} value={acc.id} className="bg-slate-900 text-slate-200">
+                                        {acc.email} {acc.role ? `[${acc.role}]` : ''}
+                                    </option>
+                                ))}
+                            </select>
+                        </div>
+
+                        {/* Global Actions — clean compact row on mobile */}
+                        <div className="grid grid-cols-3 sm:flex items-center gap-1.5 sm:gap-2">
+                            {onSwitchToAppMode && (
+                                <button
+                                    onClick={onSwitchToAppMode}
+                                    className="flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 sm:py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-[10px] sm:text-xs font-bold transition-all active:scale-95 shadow-md shadow-emerald-600/30 cursor-pointer whitespace-nowrap"
+                                    title="Open standard Fleet & Logistics App interface while retaining root access"
+                                >
+                                    <TruckIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-white flex-shrink-0" />
+                                    <span className="truncate">Fleet App</span>
+                                </button>
+                            )}
+
+                            <button
+                                onClick={handleExportFullDatabaseJSON}
+                                className="flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 sm:py-1.5 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/30 text-indigo-200 text-[10px] sm:text-xs font-bold transition-all active:scale-95 shadow-sm cursor-pointer whitespace-nowrap"
+                                title="Download entire database as JSON backup"
+                            >
+                                <DownloadIcon className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-indigo-400 flex-shrink-0" />
+                                <span className="truncate">Export</span>
+                            </button>
+
+                            <button
+                                onClick={fetchAllMasterData}
+                                disabled={isRefreshing}
+                                className={`flex items-center justify-center gap-1 sm:gap-1.5 px-2 sm:px-3 py-2 sm:py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-[10px] sm:text-xs font-bold transition-all active:scale-95 text-slate-200 cursor-pointer whitespace-nowrap ${
+                                    isRefreshing ? 'opacity-50 cursor-not-allowed' : ''
+                                }`}
+                                title="Refresh all data directly from Supabase Cloud"
+                            >
+                                <RefreshIcon className={`w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-400 flex-shrink-0 ${isRefreshing ? 'animate-spin' : ''}`} />
+                                <span className="truncate">{isRefreshing ? 'Sync...' : 'Sync'}</span>
+                            </button>
+
+                            {onClose && (
+                                <button
+                                    onClick={onClose}
+                                    className="hidden lg:inline-flex items-center justify-center px-3.5 py-1.5 bg-rose-600 hover:bg-rose-500 rounded-xl text-white text-xs font-black shadow-lg shadow-rose-600/30 transition-all hover:scale-105 active:scale-95 cursor-pointer whitespace-nowrap"
+                                >
+                                    Exit Powerhouse
+                                </button>
                             )}
                         </div>
-                        <p className="text-xs text-slate-400 font-mono">
-                            {companyDetails.name || 'Logistics Fleet'} • {currentUser?.email || 'admin@ssk.com'} •{' '}
-                            {currentTime.toLocaleTimeString()}
-                        </p>
                     </div>
-                </div>
-
-                {/* Center / Account Scope Filter */}
-                <div className="flex items-center gap-2 bg-slate-950/80 px-3 py-1.5 rounded-xl border border-indigo-500/30 shadow-inner">
-                    <span className="text-[11px] font-bold text-amber-400 flex items-center gap-1">
-                        <span>👁️ Filter User:</span>
-                    </span>
-                    <select
-                        value={selectedAccountFilter}
-                        onChange={(e) => setSelectedAccountFilter(e.target.value)}
-                        className="bg-transparent text-xs font-semibold text-slate-100 focus:outline-none cursor-pointer max-w-[210px] truncate"
-                        title="Filter entire powerhouse by specific user account"
-                    >
-                        <option value="ALL" className="bg-slate-900 text-amber-400 font-bold">
-                            👑 ALL USERS & ACCOUNTS ({userAccounts.length})
-                        </option>
-                        {userAccounts.map((acc) => (
-                            <option key={acc.id} value={acc.id} className="bg-slate-900 text-slate-200">
-                                {acc.email} {acc.role ? `[${acc.role}]` : ''}
-                            </option>
-                        ))}
-                    </select>
-                </div>
-
-                {/* Right Global Actions */}
-                <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
-                    {onSwitchToAppMode && (
-                        <button
-                            onClick={onSwitchToAppMode}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white text-xs font-bold transition-all hover:scale-105 active:scale-95 shadow-md shadow-emerald-600/30 cursor-pointer"
-                            title="Open standard Fleet & Logistics App interface while retaining root access"
-                        >
-                            <TruckIcon className="w-4 h-4 text-white" />
-                            <span>Fleet App View</span>
-                        </button>
-                    )}
-
-                    <button
-                        onClick={handleExportFullDatabaseJSON}
-                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-indigo-600/30 hover:bg-indigo-600/50 border border-indigo-400/30 text-indigo-200 text-xs font-bold transition-all hover:scale-105 active:scale-95 shadow-sm cursor-pointer"
-                        title="Download entire database as JSON backup"
-                    >
-                        <DownloadIcon className="w-4 h-4 text-indigo-400" />
-                        <span>Export All Data</span>
-                    </button>
-
-                    <button
-                        onClick={fetchAllMasterData}
-                        disabled={isRefreshing}
-                        className={`flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-white/10 text-xs font-bold transition-all active:scale-95 text-slate-200 cursor-pointer ${
-                            isRefreshing ? 'opacity-50 cursor-not-allowed' : ''
-                        }`}
-                        title="Refresh all data directly from Supabase Cloud"
-                    >
-                        <RefreshIcon className={`w-4 h-4 text-slate-400 ${isRefreshing ? 'animate-spin' : ''}`} />
-                        <span>{isRefreshing ? 'Syncing...' : 'Sync Cloud'}</span>
-                    </button>
-
-                    {onClose && (
-                        <button
-                            onClick={onClose}
-                            className="px-4 py-1.5 bg-rose-600 hover:bg-rose-500 rounded-xl text-white text-xs font-black shadow-lg shadow-rose-600/30 transition-all hover:scale-105 active:scale-95 cursor-pointer"
-                        >
-                            Exit Powerhouse
-                        </button>
-                    )}
                 </div>
             </div>
 
-            {/* Navigation Tabs Bar */}
-            <div className="bg-slate-900/60 border-b border-white/10 px-4 sm:px-8 py-2 overflow-x-auto custom-scrollbar flex items-center gap-2">
-                {[
-                    { id: 'overview', label: 'Command Hub', icon: <DashboardIcon className="w-4 h-4" /> },
-                    { id: 'users', label: `Accounts & Roles (${1 + operators.length})`, icon: <UsersIcon className="w-4 h-4" />, badge: operators.length },
-                    { id: 'lrs', label: `Lorry Receipts (${allLRs.length})`, icon: <DocumentTextIcon className="w-4 h-4" /> },
-                    { id: 'trucks', label: `Fleet Garage (${allTrucks.length})`, icon: <TruckIcon className="w-4 h-4" /> },
-                    { id: 'parties', label: `Parties & Clients (${allParties.length})`, icon: <UserGroupIcon className="w-4 h-4" /> },
-                    { id: 'vouchers', label: `Vouchers & Cash (${allVouchers.length})`, icon: <CurrencyRupeeIcon className="w-4 h-4" /> },
-                    { id: 'ledger', label: 'Ledger & Statements', icon: <ChartBarIcon className="w-4 h-4" /> },
-                    ...((currentUser?.email?.toLowerCase() === 'admin@ssk.com' || propIsSuperAdmin)
-                        ? [{ id: 'other_bills', label: 'Other Bills (Tax Invoice)', icon: <DocumentTextIcon className="w-4 h-4" /> }]
-                        : []),
-                    { id: 'system', label: 'Master Config & System', icon: <CogIcon className="w-4 h-4" /> },
-                ].map((tab) => (
-                    <button
-                        key={tab.id}
-                        onClick={() => setActiveTab(tab.id as AdminTab)}
-                        className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all duration-200 cursor-pointer ${
-                            activeTab === tab.id
-                                ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-indigo-600/40 scale-105'
-                                : 'text-slate-400 hover:bg-white/5 hover:text-white'
-                        }`}
-                    >
-                        {tab.icon}
-                        <span>{tab.label}</span>
-                    </button>
-                ))}
+            {/* Navigation Tabs Bar — Other Bills pinned FIRST & standout for admin@ssk.com */}
+            <div className="bg-slate-900/80 border-b border-white/10 px-3 sm:px-6 lg:px-8 py-2 overflow-x-auto no-scrollbar">
+                <div className="max-w-7xl mx-auto flex items-center gap-1.5 sm:gap-2 snap-x">
+                    {[
+                        ...(isSuperAdminUser
+                            ? [{ id: 'other_bills', label: 'Other Bills', desktopLabel: 'Other Bills (Tax Invoice)', icon: <DocumentTextIcon className="w-4 h-4" />, featured: true }]
+                            : []),
+                        { id: 'overview', label: 'Hub', desktopLabel: 'Command Hub', icon: <DashboardIcon className="w-4 h-4" /> },
+                        { id: 'users', label: `Users (${1 + operators.length})`, desktopLabel: `Accounts & Roles (${1 + operators.length})`, icon: <UsersIcon className="w-4 h-4" />, badge: operators.length },
+                        { id: 'lrs', label: `LRs (${allLRs.length})`, desktopLabel: `Lorry Receipts (${allLRs.length})`, icon: <DocumentTextIcon className="w-4 h-4" /> },
+                        { id: 'trucks', label: `Fleet (${allTrucks.length})`, desktopLabel: `Fleet Garage (${allTrucks.length})`, icon: <TruckIcon className="w-4 h-4" /> },
+                        { id: 'parties', label: `Parties (${allParties.length})`, desktopLabel: `Parties & Clients (${allParties.length})`, icon: <UserGroupIcon className="w-4 h-4" /> },
+                        { id: 'vouchers', label: `Vouchers (${allVouchers.length})`, desktopLabel: `Vouchers & Cash (${allVouchers.length})`, icon: <CurrencyRupeeIcon className="w-4 h-4" /> },
+                        { id: 'ledger', label: 'Ledger', desktopLabel: 'Ledger & Statements', icon: <ChartBarIcon className="w-4 h-4" /> },
+                        { id: 'system', label: 'Settings', desktopLabel: 'Master Config & System', icon: <CogIcon className="w-4 h-4" /> },
+                    ].map((tab: any) => {
+                        const isActive = activeTab === tab.id;
+                        const isFeatured = Boolean(tab.featured);
+                        return (
+                            <button
+                                key={tab.id}
+                                onClick={() => {
+                                    setUserSwitchedTab(true);
+                                    setActiveTab(tab.id as AdminTab);
+                                }}
+                                className={`snap-start flex items-center gap-1.5 sm:gap-2 px-3 sm:px-4 py-2 sm:py-2 rounded-xl text-xs sm:text-sm font-bold whitespace-nowrap transition-all duration-200 cursor-pointer flex-shrink-0 ${
+                                    isActive
+                                        ? isFeatured
+                                            ? 'bg-gradient-to-r from-sky-500 to-emerald-500 text-white shadow-lg shadow-sky-500/35 ring-1 ring-white/30'
+                                            : 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg shadow-indigo-600/40'
+                                        : isFeatured
+                                        ? 'bg-sky-500/15 border border-sky-400/40 text-sky-200 hover:bg-sky-500/25'
+                                        : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                                }`}
+                            >
+                                {tab.icon}
+                                <span className="sm:hidden">{tab.label}</span>
+                                <span className="hidden sm:inline">{tab.desktopLabel}</span>
+                                {isFeatured && (
+                                    <span className={`text-[9px] px-1.5 py-0.5 rounded-full font-black uppercase ${isActive ? 'bg-white/25 text-white' : 'bg-sky-400/25 text-sky-200'}`}>
+                                        PDF
+                                    </span>
+                                )}
+                            </button>
+                        );
+                    })}
+                </div>
             </div>
 
             {/* Main Content Viewport */}
-            <div className="flex-1 p-4 sm:p-8 max-w-7xl w-full mx-auto space-y-6">
-                {/* Global Search Bar */}
-                <div className="relative">
-                    <SearchIcon className="w-5 h-5 absolute left-4 top-3.5 text-slate-400" />
-                    <input
-                        type="text"
-                        value={globalSearch}
-                        onChange={(e) => setGlobalSearch(e.target.value)}
-                        placeholder="Power Search across EVERYTHING (LR No, Truck No, Party Name, Voucher ID, Account Email)..."
-                        className="w-full pl-12 pr-10 py-3 bg-slate-900/80 border border-white/10 rounded-2xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-indigo-500 shadow-xl"
-                    />
-                    {globalSearch && (
-                        <button
-                            onClick={() => setGlobalSearch('')}
-                            className="absolute right-3.5 top-3.5 text-slate-400 hover:text-white"
-                        >
-                            <CloseIcon className="w-5 h-5" />
-                        </button>
-                    )}
-                </div>
+            <div className="flex-1 px-3 sm:px-6 lg:px-8 py-4 sm:py-6 pb-20 sm:pb-10 max-w-7xl w-full mx-auto space-y-4 sm:space-y-6">
+                {/* Global Search Bar (hidden on Other Bills which has its own dedicated search) */}
+                {activeTab !== 'other_bills' && (
+                    <div className="relative">
+                        <SearchIcon className="w-4 h-4 sm:w-5 sm:h-5 absolute left-3.5 sm:left-4 top-3 sm:top-3.5 text-slate-400" />
+                        <input
+                            type="text"
+                            value={globalSearch}
+                            onChange={(e) => setGlobalSearch(e.target.value)}
+                            placeholder="Search LR No, Truck, Party, Voucher, Email..."
+                            className="w-full pl-10 sm:pl-12 pr-10 py-2.5 sm:py-3 bg-slate-900/80 border border-white/10 rounded-2xl text-white placeholder-slate-500 text-sm focus:outline-none focus:border-indigo-500 shadow-xl"
+                        />
+                        {globalSearch && (
+                            <button
+                                onClick={() => setGlobalSearch('')}
+                                className="absolute right-3.5 top-2.5 sm:top-3.5 text-slate-400 hover:text-white cursor-pointer"
+                            >
+                                <CloseIcon className="w-5 h-5" />
+                            </button>
+                        )}
+                    </div>
+                )}
 
                 {/* Global Search Results Popup / Drawer */}
                 {searchResults && (
@@ -1582,9 +1629,40 @@ const AdminPanel3D: React.FC<AdminPanel3DProps> = ({
                 {/* TAB 1: OVERVIEW & COMMAND HUB */}
                 {/* ============================================================== */}
                 {activeTab === 'overview' && (
-                    <div className="space-y-6 animate-fadeIn">
+                    <div className="space-y-4 sm:space-y-6 animate-fadeIn">
+                        {/* Quick Highlight Card for Other Bills (Super Admin) */}
+                        {isSuperAdminUser && (
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setUserSwitchedTab(true);
+                                    setActiveTab('other_bills');
+                                }}
+                                className="w-full text-left p-4 sm:p-5 rounded-2xl bg-gradient-to-r from-sky-900/60 via-indigo-900/50 to-emerald-900/50 border border-sky-400/40 hover:border-sky-300 shadow-xl flex items-center justify-between gap-3 cursor-pointer transition-all"
+                            >
+                                <div className="flex items-center gap-3 min-w-0">
+                                    <div className="p-2.5 sm:p-3 rounded-xl bg-sky-500/25 text-sky-200 flex-shrink-0">
+                                        <DocumentTextIcon className="w-5 h-5 sm:w-6 sm:h-6" />
+                                    </div>
+                                    <div className="min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <h3 className="text-sm sm:text-base font-black text-white">Other Bills — GST Tax Invoice</h3>
+                                            <span className="text-[9px] px-2 py-0.5 rounded-full bg-emerald-500/25 text-emerald-200 font-black uppercase">
+                                                PDF Ready
+                                            </span>
+                                        </div>
+                                        <p className="text-[11px] sm:text-xs text-sky-200/80 truncate mt-0.5">
+                                            VISTAAR ENTERPRISES • MGEPL Same HSN (48191010 / 9965) • Create, Save &amp; Download PDF
+                                        </p>
+                                    </div>
+                                </div>
+                                <span className="px-3 py-1.5 rounded-xl bg-sky-500 text-white text-xs font-black flex-shrink-0">
+                                    Open →
+                                </span>
+                            </button>
+                        )}
                         {/* KPI Metric Cards */}
-                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
                             <div className="p-5 rounded-2xl bg-gradient-to-br from-blue-900/40 via-slate-900 to-indigo-950/60 border border-blue-500/20 shadow-xl">
                                 <div className="flex justify-between items-start">
                                     <div>

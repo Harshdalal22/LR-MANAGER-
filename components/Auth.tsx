@@ -144,6 +144,26 @@ const Auth: React.FC = () => {
     const [signingIn, setSigningIn] = useState(false);
     const [waitingForApproval, setWaitingForApproval] = useState(false);
     const [companyAdminEmail, setCompanyAdminEmail] = useState('');
+    const [authError, setAuthError] = useState<string | null>(null);
+
+    const formatAuthError = (rawMessage?: string): string => {
+        const msg = (rawMessage || '').toLowerCase();
+        if (
+            msg.includes('invalid login credentials') ||
+            msg.includes('invalid email or password') ||
+            msg.includes('wrong password') ||
+            msg.includes('invalid_grant')
+        ) {
+            return 'Wrong email or password! Please enter the correct password.';
+        }
+        if (msg.includes('email not confirmed')) {
+            return 'Email not verified yet. Please check your inbox and confirm your email first.';
+        }
+        if (msg.includes('too many requests') || msg.includes('rate limit')) {
+            return 'Too many failed login attempts. Please wait a minute and try again.';
+        }
+        return rawMessage || 'Wrong email or password! Please check your details and try again.';
+    };
 
     const handleFormSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
@@ -204,9 +224,12 @@ const Auth: React.FC = () => {
         }
 
         // 3. Admin / Manager Login flow
+        setAuthError(null);
         const trimmedEmail = email.trim();
         if (!trimmedEmail || !password) {
-            toast.error('Please enter both email and password');
+            const msg = 'Please enter both email and password';
+            setAuthError(msg);
+            toast.error(msg);
             return;
         }
 
@@ -217,6 +240,15 @@ const Auth: React.FC = () => {
 
         try {
             const res = await signIn(trimmedEmail, password);
+
+            // signIn() returns { data, error } — verify both before allowing login
+            if (res?.error || !res?.data?.session) {
+                const friendlyError = formatAuthError(res?.error?.message);
+                setAuthError(friendlyError);
+                toast.error(friendlyError, { id: toastId, duration: 4500 });
+                return;
+            }
+
             sessionStorage.setItem('lastEmail', trimmedEmail);
             sessionStorage.setItem('currentRole', activeTab === 'manager' ? 'Manager' : 'Admin');
             sessionStorage.setItem('roleSelected', 'true');
@@ -228,7 +260,9 @@ const Auth: React.FC = () => {
             toast.success(`Welcome to BiltyBook! Logging in as ${activeTab === 'manager' ? 'Manager' : 'Admin'}...`, { id: toastId, duration: 2500 });
         } catch (err: any) {
             if (err?.message?.includes('signal is aborted') || err?.name === 'AbortError') return;
-            toast.error(err?.message || 'Invalid credentials. Please check your email and password.', { id: toastId });
+            const friendlyError = formatAuthError(err?.message);
+            setAuthError(friendlyError);
+            toast.error(friendlyError, { id: toastId, duration: 4500 });
         } finally {
             setSigningIn(false);
         }
@@ -416,6 +450,7 @@ const Auth: React.FC = () => {
                                     onClick={() => {
                                         setActiveTab('admin');
                                         setIsForgotPassword(false);
+                                        setAuthError(null);
                                     }}
                                     className={`flex-1 py-2 sm:py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all duration-200 text-center ${
                                         activeTab === 'admin'
@@ -431,6 +466,7 @@ const Auth: React.FC = () => {
                                     onClick={() => {
                                         setActiveTab('manager');
                                         setIsForgotPassword(false);
+                                        setAuthError(null);
                                     }}
                                     className={`flex-1 py-2 sm:py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all duration-200 text-center ${
                                         activeTab === 'manager'
@@ -446,6 +482,7 @@ const Auth: React.FC = () => {
                                     onClick={() => {
                                         setActiveTab('signup');
                                         setIsForgotPassword(false);
+                                        setAuthError(null);
                                     }}
                                     className={`flex-1 py-2 sm:py-2.5 rounded-full text-xs sm:text-sm font-bold transition-all duration-200 text-center ${
                                         activeTab === 'signup'
@@ -555,7 +592,10 @@ const Auth: React.FC = () => {
                                             type="email"
                                             required
                                             value={email}
-                                            onChange={(e) => setEmail(e.target.value)}
+                                            onChange={(e) => {
+                                                setEmail(e.target.value);
+                                                if (authError) setAuthError(null);
+                                            }}
                                             placeholder="you@company.com"
                                             className="w-full text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none bg-transparent"
                                         />
@@ -594,21 +634,28 @@ const Auth: React.FC = () => {
 
                                 {/* ---------------- PASSWORD FIELD ---------------- */}
                                 {!isForgotPassword && (
-                                    <div className="border border-slate-200 rounded-2xl px-3.5 py-2.5 bg-white focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100 transition-all flex items-center gap-3">
-                                        <div className="text-slate-400">
+                                    <div className={`border rounded-2xl px-3.5 py-2.5 bg-white focus-within:ring-2 transition-all flex items-center gap-3 ${
+                                        authError
+                                            ? 'border-rose-400 focus-within:border-rose-500 focus-within:ring-rose-100'
+                                            : 'border-slate-200 focus-within:border-blue-500 focus-within:ring-blue-100'
+                                    }`}>
+                                        <div className={authError ? 'text-rose-500' : 'text-slate-400'}>
                                             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="1.8" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z" />
                                             </svg>
                                         </div>
                                         <div className="flex-1">
-                                            <label className="block text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                                            <label className={`block text-[10px] font-bold uppercase tracking-wider ${authError ? 'text-rose-500' : 'text-slate-400'}`}>
                                                 Password
                                             </label>
                                             <input
                                                 type={showPassword ? 'text' : 'password'}
                                                 required
                                                 value={password}
-                                                onChange={(e) => setPassword(e.target.value)}
+                                                onChange={(e) => {
+                                                    setPassword(e.target.value);
+                                                    if (authError) setAuthError(null);
+                                                }}
                                                 placeholder={activeTab === 'signup' ? 'Create a password' : '••••••••••••'}
                                                 className="w-full text-sm font-semibold text-slate-800 placeholder-slate-400 focus:outline-none bg-transparent"
                                             />
@@ -621,6 +668,19 @@ const Auth: React.FC = () => {
                                         >
                                             <EyeIcon open={showPassword} />
                                         </button>
+                                    </div>
+                                )}
+
+                                {/* ---------------- INLINE AUTH ERROR BANNER ---------------- */}
+                                {authError && !isForgotPassword && (
+                                    <div
+                                        role="alert"
+                                        className="flex items-start gap-2 px-3.5 py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold animate-fadeIn"
+                                    >
+                                        <svg className="w-4 h-4 mt-0.5 flex-shrink-0 text-rose-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                        </svg>
+                                        <span>{authError}</span>
                                     </div>
                                 )}
 
